@@ -54,6 +54,12 @@
             <button type="button" class="offer-link" (click)="open(offer)">{{ label(offer) }}</button>
             <div class="small muted">{{ offer.company ?? '—' }} · {{ offer.location ?? '—' }}</div>
             <div class="small muted">{{ offer.createdAt | date: 'dd/MM/yyyy HH:mm' }}</div>
+            @if (offer.fit !== null) {
+              <div class="offer-score"><span [class]="scoreClass(offer.fit)">{{ offer.fit }}</span>
+                <span class="badge" [class]="'badge prio-' + offer.priority">priorité {{ offer.priority?.toLowerCase() }}</span></div>
+            } @else if (offer.matchStatus === 'COMPUTING') {
+              <div class="status pending">Comparaison avec ton profil…</div>
+            }
             @switch (offer.status) {
               @case ('ANALYZING') { <div class="status pending">Analyse en cours…</div> }
               @case ('FAILED') { <div class="status failed">{{ offer.analysisError }}</div> }
@@ -99,6 +105,71 @@
             <div><dt>Télétravail</dt><dd>{{ a.remote ?? '—' }}</dd></div>
           </dl>
           @if (a.profileSummary) { <p>{{ a.profileSummary }}</p> }
+
+          @if (d.match; as mt) {
+            <section class="match">
+              <h3>Correspondance avec ton profil</h3>
+              @switch (mt.status) {
+                @case ('NO_PROFILE') { <p class="muted">{{ mt.error }}</p> }
+                @case ('FAILED') { <p class="status failed">{{ mt.error }}</p> }
+                @case ('COMPUTING') {
+                  <p class="status pending">{{ mt.stale ? 'Ton profil a changé : nouveau calcul en cours…' : 'Calcul en cours…' }}</p>
+                }
+              }
+              @if (mt.result; as r) {
+                <div class="scores" [class.stale]="mt.stale">
+                  <div class="score-card main"><span [class]="scoreClass(r.scores.fit)">{{ r.scores.fit ?? '—' }}</span><small>adéquation globale</small></div>
+                  <div class="score-card"><span [class]="scoreClass(r.scores.requirementCoverage)">{{ r.scores.requirementCoverage ?? '—' }}</span><small>exigences couvertes</small></div>
+                  <div class="score-card"><span [class]="scoreClass(r.scores.keywordCoverage)">{{ r.scores.keywordCoverage ?? '—' }}</span><small>mots-clés présents</small></div>
+                  <div class="score-card"><span [class]="scoreClass(r.scores.conditions)">{{ r.scores.conditions ?? '—' }}</span><small>conditions</small></div>
+                  <div class="score-card"><span class="badge" [class]="'badge prio-' + r.priority">priorité {{ r.priority.toLowerCase() }}</span>
+                    <small>
+                      @for (lv of levels; track lv) { {{ levelLabels[lv] }} {{ r.scores.levels[lv] }}@if (!$last) { · } }
+                    </small></div>
+                </div>
+                <p class="small muted">Scores calculés par le code à partir du tableau ci-dessous : adéquation = {{ r.scores.weights['requirements'] * 100 }} % exigences + {{ r.scores.weights['keywords'] * 100 }} % mots-clés + {{ r.scores.weights['conditions'] * 100 }} % conditions. Une proximité de sens n'est jamais comptée comme une compétence acquise.</p>
+                @if (r.blocking.length) {
+                  <div class="notice error"><span><b>Points bloquants :</b> {{ r.blocking.join(' · ') }}</span></div>
+                }
+                @if (r.toAdd.length) {
+                  <div class="notice warn-notice"><span><b>Compétences de l'offre absentes de ton profil</b> ({{ r.toAdd.length }}) :
+                    {{ r.toAdd.join(' · ') }}. La rédaction pourra les ajouter au CV, marquées « ajoutée au CV » et à confirmer :
+                    elles passeront en tête des prérequis à réviser avant l'entretien.</span></div>
+                }
+                @if (r.conditions.length) {
+                  <table class="grid-table">
+                    <thead><tr><th>Condition</th><th>Offre</th><th>Ton profil</th><th></th></tr></thead>
+                    <tbody>
+                      @for (c of r.conditions; track c.key) {
+                        <tr><td>{{ c.label }}</td><td>{{ c.offer ?? '—' }}</td><td>{{ c.profile ?? '—' }}</td>
+                          <td><span class="lvl" [class]="'lvl cond-' + c.status">{{ conditionLabels[c.status] }}</span></td></tr>
+                      }
+                    </tbody>
+                  </table>
+                }
+                <h3>Exigence par exigence</h3>
+                <table class="grid-table">
+                  <thead><tr><th>Exigence</th><th>Niveau</th><th>Preuve dans ton profil</th></tr></thead>
+                  <tbody>
+                    @for (m of r.matrix; track m.requirement) {
+                      <tr>
+                        <td>{{ m.requirement }}@if (m.mandatory) {<span class="req" title="obligatoire">*</span>}</td>
+                        <td><span class="lvl" [class]="'lvl lvl-' + m.level">{{ levelLabels[m.level] }}</span>
+                          @if (m.method === 'sens') { <span class="small muted">({{ m.similarity }})</span> }</td>
+                        <td class="small">
+                          @for (e of m.evidence; track $index) { <div>{{ e.label }}@if (e.text && m.method === 'sens') { — « {{ e.text }} »}</div> }
+                          @if (m.found.length && m.method === 'termes') { <div class="muted">termes : {{ m.found.join(', ') }}</div> }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+                @if (r.summary.missingKeywords.length) {
+                  <p class="small"><b>Mots-clés de l'offre absents de ton profil :</b> {{ r.summary.missingKeywords.join(', ') }}</p>
+                }
+              }
+            </section>
+          }
 
           <h3>Mots-clés ATS <span class="count">{{ a.keywords.length }}</span></h3>
           <p class="small muted">Poids de 1 à 10 calculé par le code : répétition, place dans l'offre, exigence obligatoire.</p>

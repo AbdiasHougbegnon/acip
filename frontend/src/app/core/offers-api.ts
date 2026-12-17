@@ -14,6 +14,57 @@ export type OfferSummary = {
   status: OfferStatus
   analysisError: string | null
   createdAt: string
+  matchStatus: MatchStatus | null
+  fit: number | null
+  priority: Priority | null
+}
+
+export type MatchStatus = 'NO_PROFILE' | 'COMPUTING' | 'DONE' | 'FAILED'
+export type Priority = 'HAUTE' | 'MOYENNE' | 'BASSE'
+export type Level = 'EXACT' | 'PARTIEL' | 'INDIRECT' | 'ABSENT' | 'INCONNU'
+
+export type Evidence = { section: string; id: string | null; label: string; text?: string }
+
+export type MatrixRow = {
+  requirement: string
+  category: string | null
+  mandatory: boolean
+  importance: number
+  terms: string[]
+  found: string[]
+  evidence: Evidence[]
+  method: 'termes' | 'sens' | 'niveau' | null
+  level: Level
+  similarity?: number
+}
+
+export type Condition = { key: string; label: string; offer: string | null; profile: string | null; status: 'OK' | 'A_VERIFIER' | 'INCOMPATIBLE' | 'INCONNU' }
+
+export type MatchResult = {
+  matrix: MatrixRow[]
+  keywords: { term: string; weight: number; mandatory: boolean; found: boolean }[]
+  conditions: Condition[]
+  scores: {
+    fit: number | null
+    requirementCoverage: number | null
+    keywordCoverage: number | null
+    conditions: number | null
+    weights: Record<string, number>
+    levels: Record<Level, number>
+  }
+  blocking: string[]
+  toAdd: string[]
+  priority: Priority
+  summary: { strengths: string[]; gaps: string[]; missingKeywords: string[] }
+}
+
+export type Match = {
+  status: MatchStatus
+  fit: number | null
+  priority: Priority | null
+  stale: boolean
+  result: MatchResult | null
+  error: string | null
 }
 
 export type Requirement = { text: string; category: string; mandatory: boolean; importance: number }
@@ -36,7 +87,13 @@ export type OfferAnalysis = {
   eliminatory: string[]
 }
 
-export type OfferDetail = { offer: OfferSummary; originalFilename: string | null; text: string; analysis: OfferAnalysis | null }
+export type OfferDetail = {
+  offer: OfferSummary
+  originalFilename: string | null
+  text: string
+  analysis: OfferAnalysis | null
+  match: Match | null
+}
 
 @Injectable({ providedIn: 'root' })
 export class OffersApi {

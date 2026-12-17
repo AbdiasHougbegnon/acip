@@ -44,7 +44,7 @@ ollama pull qwen3.5; ollama pull llama3.2
 
 cd backend;   .\mvnw.cmd spring-boot:run    # API sur http://127.0.0.1:8080
 cd ai-engine; uv sync; uv run acip-worker   # worker IA
-cd frontend;  npm ci; npm start             # interface sur http://127.0.0.1:4200
+cd frontend;  npm ci; npm start             # interface sur http://127.0.0.1:5173
 ```
 
 Pour essayer sans données personnelles : téléverser [`docs/demo/profil-fictif.txt`](docs/demo/profil-fictif.txt) et

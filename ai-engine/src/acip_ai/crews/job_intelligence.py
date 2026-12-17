@@ -141,13 +141,39 @@ def finalize(draft: AnalysisDraft, offer: str) -> dict[str, Any]:
         for r in draft.requirements
         if r.category in {"TECHNIQUE", "DIPLOME", "LANGUE"} and len(r.text) <= 40
     ]
-    noise = {_fold(v) for v in (draft.company, draft.location) if v}
+    noise = {_fold(v) for v in (draft.company, draft.location) if v} | GENERIC_TERMS
     candidates = [t for t in [*draft.keywords, *short_requirements] if _fold(t) not in noise]
     keywords = weigh_keywords(candidates, offer, mandatory_text, draft.title or "")
     analysis = draft.model_dump(mode="json", by_alias=True)
     analysis["keywords"] = keywords
     return analysis
 
+
+# Termes présents dans presque toutes les offres : ils ne distinguent aucun candidat.
+GENERIC_TERMS = {
+    _fold(t)
+    for t in (
+        "alternance",
+        "alternant",
+        "alternante",
+        "apprentissage",
+        "stage",
+        "stagiaire",
+        "CDI",
+        "CDD",
+        "H/F",
+        "F/H",
+        "poste",
+        "entreprise",
+        "équipe",
+        "profil",
+        "mission",
+        "missions",
+        "candidature",
+        "recrutement",
+        "emploi",
+    )
+}
 
 _WORD = re.compile(r"[^\W_]+(?:[+#.\-/][^\W_]+)*[+#]*", re.UNICODE)
 

@@ -1,12 +1,27 @@
 import { DatePipe } from '@angular/common'
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 
-import { OffersApi, type OfferDetail, type OfferSummary } from '../core/offers-api'
+import { OffersApi, type Condition, type Level, type OfferDetail, type OfferSummary } from '../core/offers-api'
 import { errorMessage } from '../core/profile-api'
 
 type ImportMode = 'text' | 'url' | 'file'
 
 const POLL_MS = 5000
+
+const LEVEL_LABELS: Record<Level, string> = {
+  EXACT: 'Acquis',
+  PARTIEL: 'Partiel',
+  INDIRECT: 'Piste voisine',
+  ABSENT: 'Absent',
+  INCONNU: 'À prouver',
+}
+
+const CONDITION_LABELS: Record<Condition['status'], string> = {
+  OK: 'compatible',
+  A_VERIFIER: 'à vérifier',
+  INCOMPATIBLE: 'incompatible',
+  INCONNU: 'inconnu',
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   TECHNIQUE: 'Technique',
@@ -37,6 +52,9 @@ export class OffersPage {
   protected readonly selected = signal<OfferDetail | null>(null)
   protected readonly showText = signal(false)
   protected readonly categoryLabels = CATEGORY_LABELS
+  protected readonly levelLabels = LEVEL_LABELS
+  protected readonly conditionLabels = CONDITION_LABELS
+  protected readonly levels: Level[] = ['EXACT', 'PARTIEL', 'INDIRECT', 'ABSENT', 'INCONNU']
 
   protected readonly mandatoryCount = computed(
     () => this.selected()?.analysis?.requirements.filter((r) => r.mandatory).length ?? 0,
@@ -55,9 +73,11 @@ export class OffersPage {
       const current = this.selected()
       if (current) {
         const fresh = this.offers().find((o) => o.id === current.offer.id)
-        if (fresh && fresh.status !== current.offer.status) await this.open(fresh)
+        if (fresh && (fresh.status !== current.offer.status || fresh.matchStatus !== current.offer.matchStatus)) {
+          await this.open(fresh, false)
+        }
       }
-      if (this.offers().some((o) => o.status === 'ANALYZING')) this.startPolling()
+      if (this.offers().some((o) => o.status === 'ANALYZING' || o.matchStatus === 'COMPUTING')) this.startPolling()
       else this.stopPolling()
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
@@ -105,9 +125,10 @@ export class OffersPage {
     await this.open(offer)
   }
 
-  protected async open(offer: OfferSummary): Promise<void> {
+  protected async open(offer: OfferSummary, scroll = true): Promise<void> {
     try {
       this.selected.set(await this.api.detail(offer.id))
+      if (!scroll) return
       this.showText.set(false)
       setTimeout(() => globalThis.document?.getElementById('offer-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (error) {
@@ -142,6 +163,11 @@ export class OffersPage {
 
   protected keywordSize(weight: number): string {
     return weight >= 8 ? 'kw-strong' : weight >= 5 ? 'kw-medium' : 'kw-light'
+  }
+
+  protected scoreClass(value: number | null): string {
+    if (value === null) return 'score'
+    return value >= 65 ? 'score good' : value >= 40 ? 'score mid' : 'score low'
   }
 
   private startPolling(): void {

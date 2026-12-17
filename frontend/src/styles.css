@@ -142,3 +142,26 @@ h3 { font-size: 0.95rem; margin: 18px 0 8px; display: flex; align-items: center;
 .grid-table th, .grid-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .grid-table th { font-size: 0.78rem; color: var(--muted); font-weight: 500; }
 .offer-text { white-space: pre-wrap; background: var(--bg); padding: 12px; border-radius: 8px; font-size: 0.85rem; max-height: 400px; overflow: auto; }
+
+/* Correspondance profil/offre */
+.match { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 4px; }
+.scores { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.scores.stale { opacity: 0.55; }
+.score-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+.score-card small { color: var(--muted); font-size: 0.78rem; }
+.score { font-size: 1.5rem; font-weight: 700; }
+.score.good { color: var(--ok); }
+.score.mid { color: var(--warn); }
+.score.low { color: var(--danger); }
+.offer-score { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.offer-score .score { font-size: 1.1rem; }
+.prio-HAUTE { background: var(--ok-soft); color: var(--ok); }
+.prio-MOYENNE { background: var(--warn-soft); color: var(--warn); }
+.prio-BASSE { background: #eef0f3; color: var(--muted); }
+.lvl { font-size: 0.75rem; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.lvl-EXACT, .cond-OK { background: var(--ok-soft); color: var(--ok); }
+.lvl-PARTIEL, .cond-A_VERIFIER { background: var(--warn-soft); color: var(--warn); }
+.lvl-INDIRECT { background: var(--accent-soft); color: var(--accent); }
+.lvl-ABSENT, .cond-INCOMPATIBLE { background: var(--danger-soft); color: var(--danger); }
+.lvl-INCONNU, .cond-INCONNU { background: #eef0f3; color: var(--muted); }
+.notice.warn-notice { background: var(--warn-soft); color: var(--warn); }

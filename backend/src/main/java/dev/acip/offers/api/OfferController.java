@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.UUID;
 
 import dev.acip.offers.application.InvalidOfferException;
+import dev.acip.offers.application.OfferMatchService;
+import dev.acip.offers.application.OfferMatchService.Match;
 import dev.acip.offers.application.OfferService;
 import dev.acip.offers.application.OfferService.Imported;
 import dev.acip.offers.domain.JobOffer;
@@ -32,20 +34,29 @@ class OfferController {
 
 	private final OfferService offers;
 
-	OfferController(OfferService offers) {
+	private final OfferMatchService matches;
+
+	OfferController(OfferService offers, OfferMatchService matches) {
 		this.offers = offers;
+		this.matches = matches;
 	}
 
 	record OfferSummary(UUID id, JobOffer.Source source, String url, String title, String company, String location,
-			JobOffer.Status status, String analysisError, Instant createdAt) {
+			JobOffer.Status status, String analysisError, Instant createdAt, String matchStatus, Integer fit,
+			String priority) {
 
 		static OfferSummary of(JobOffer o) {
+			return of(o, null);
+		}
+
+		static OfferSummary of(JobOffer o, Match m) {
 			return new OfferSummary(o.id(), o.source(), o.url(), o.title(), o.company(), o.location(), o.status(),
-					o.analysisError(), o.createdAt());
+					o.analysisError(), o.createdAt(), m == null ? null : m.status(), m == null ? null : m.fit(),
+					m == null ? null : m.priority());
 		}
 	}
 
-	record OfferDetail(OfferSummary offer, String originalFilename, String text, OfferAnalysis analysis) {
+	record OfferDetail(OfferSummary offer, String originalFilename, String text, OfferAnalysis analysis, Match match) {
 	}
 
 	record ImportRequest(@Size(max = 60_000) String text, @Size(max = 2_000) String url) {
@@ -68,14 +79,18 @@ class OfferController {
 
 	@GetMapping
 	List<OfferSummary> list() {
-		return this.offers.list().stream().map(OfferSummary::of).toList();
+		return this.offers.list()
+			.stream()
+			.map(o -> OfferSummary.of(o, this.matches.forOffer(o).orElse(null)))
+			.toList();
 	}
 
 	@GetMapping("/{id}")
 	OfferDetail detail(@PathVariable UUID id) {
 		JobOffer offer = this.offers.get(id);
-		return new OfferDetail(OfferSummary.of(offer), offer.originalFilename(), offer.rawText(),
-				this.offers.analysis(offer));
+		Match match = this.matches.forOffer(offer).orElse(null);
+		return new OfferDetail(OfferSummary.of(offer, match), offer.originalFilename(), offer.rawText(),
+				this.offers.analysis(offer), match);
 	}
 
 	@PostMapping("/{id}/reanalyze")
@@ -85,6 +100,7 @@ class OfferController {
 
 	@DeleteMapping("/{id}")
 	ResponseEntity<Void> delete(@PathVariable UUID id) {
+		this.matches.scrub(id);
 		this.offers.delete(id);
 		return ResponseEntity.noContent().build();
 	}
