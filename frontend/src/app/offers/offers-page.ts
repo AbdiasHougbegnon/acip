@@ -1,0 +1,155 @@
+import { DatePipe } from '@angular/common'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
+
+import { OffersApi, type OfferDetail, type OfferSummary } from '../core/offers-api'
+import { errorMessage } from '../core/profile-api'
+
+type ImportMode = 'text' | 'url' | 'file'
+
+const POLL_MS = 5000
+
+const CATEGORY_LABELS: Record<string, string> = {
+  TECHNIQUE: 'Technique',
+  COMPORTEMENTALE: 'Savoir-être',
+  DIPLOME: 'Diplôme',
+  LANGUE: 'Langue',
+  EXPERIENCE: 'Expérience',
+  AUTRE: 'Autre',
+}
+
+/** Offres : import (texte collé, page web, fichier), liste, analyse détaillée par la Crew « Job Intelligence ». */
+@Component({
+  selector: 'app-offers-page',
+  imports: [DatePipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './offers-page.html',
+})
+export class OffersPage {
+  private readonly api = inject(OffersApi)
+
+  protected readonly mode = signal<ImportMode>('text')
+  protected readonly text = signal('')
+  protected readonly url = signal('')
+  protected readonly busy = signal(false)
+  protected readonly message = signal<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  protected readonly offers = signal<OfferSummary[]>([])
+  protected readonly selected = signal<OfferDetail | null>(null)
+  protected readonly showText = signal(false)
+  protected readonly categoryLabels = CATEGORY_LABELS
+
+  protected readonly mandatoryCount = computed(
+    () => this.selected()?.analysis?.requirements.filter((r) => r.mandatory).length ?? 0,
+  )
+
+  private poll: ReturnType<typeof setInterval> | null = null
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.stopPolling())
+    void this.refresh()
+  }
+
+  protected async refresh(): Promise<void> {
+    try {
+      this.offers.set(await this.api.list())
+      const current = this.selected()
+      if (current) {
+        const fresh = this.offers().find((o) => o.id === current.offer.id)
+        if (fresh && fresh.status !== current.offer.status) await this.open(fresh)
+      }
+      if (this.offers().some((o) => o.status === 'ANALYZING')) this.startPolling()
+      else this.stopPolling()
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    }
+  }
+
+  protected async submit(): Promise<void> {
+    this.busy.set(true)
+    this.message.set(null)
+    try {
+      const offer = this.mode() === 'url' ? await this.api.importUrl(this.url()) : await this.api.importText(this.text())
+      this.text.set('')
+      this.url.set('')
+      await this.imported(offer)
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    } finally {
+      this.busy.set(false)
+    }
+  }
+
+  protected async upload(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    this.busy.set(true)
+    try {
+      await this.imported(await this.api.importFile(file))
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    } finally {
+      this.busy.set(false)
+    }
+  }
+
+  private async imported(offer: OfferSummary): Promise<void> {
+    this.message.set({
+      kind: 'ok',
+      text: offer.status === 'ANALYZING'
+        ? "Offre importée. L'analyse tourne sur ton PC : compte quelques minutes."
+        : 'Cette offre était déjà importée.',
+    })
+    await this.refresh()
+    await this.open(offer)
+  }
+
+  protected async open(offer: OfferSummary): Promise<void> {
+    try {
+      this.selected.set(await this.api.detail(offer.id))
+      this.showText.set(false)
+      setTimeout(() => globalThis.document?.getElementById('offer-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    }
+  }
+
+  protected async reanalyze(offer: OfferSummary): Promise<void> {
+    try {
+      await this.api.reanalyze(offer.id)
+      await this.refresh()
+      await this.open(offer)
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    }
+  }
+
+  protected async remove(offer: OfferSummary): Promise<void> {
+    if (!confirm(`Supprimer l'offre « ${offer.title ?? 'sans titre'} » et son analyse ?`)) return
+    try {
+      await this.api.delete(offer.id)
+      if (this.selected()?.offer.id === offer.id) this.selected.set(null)
+      await this.refresh()
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    }
+  }
+
+  protected label(offer: OfferSummary): string {
+    return offer.title ?? (offer.status === 'ANALYZING' ? 'Analyse en cours…' : 'Offre sans titre')
+  }
+
+  protected keywordSize(weight: number): string {
+    return weight >= 8 ? 'kw-strong' : weight >= 5 ? 'kw-medium' : 'kw-light'
+  }
+
+  private startPolling(): void {
+    this.poll ??= setInterval(() => void this.refresh(), POLL_MS)
+  }
+
+  private stopPolling(): void {
+    if (this.poll) clearInterval(this.poll)
+    this.poll = null
+  }
+}

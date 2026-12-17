@@ -119,3 +119,26 @@ textarea { resize: vertical; }
 .review-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 12px 0; }
 .review-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .review-item span:first-child { font-weight: 500; flex: 1; }
+
+/* Offres */
+h3 { font-size: 0.95rem; margin: 18px 0 8px; display: flex; align-items: center; gap: 8px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button { background: var(--bg); border: 1px solid var(--line); padding: 5px 12px; color: var(--muted); }
+.tabs button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.offer-input { width: 100%; margin-bottom: 10px; }
+.offer-link { background: none; border: 0; padding: 0; text-align: left; color: var(--accent); font-weight: 600; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 16px; margin: 12px 0; }
+.facts dt { font-size: 0.78rem; color: var(--muted); }
+.facts dd { margin: 0; font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border-radius: 999px; padding: 2px 10px; font-size: 0.85rem; border: 1px solid var(--line); }
+.chip b { font-size: 0.72rem; margin-left: 4px; }
+.kw-strong { background: var(--accent); color: #fff; border-color: var(--accent); }
+.kw-medium { background: var(--accent-soft); color: var(--accent); }
+.kw-light { background: #fff; color: var(--muted); }
+.req { color: var(--warn); margin-left: 2px; }
+.kw-strong .req { color: #fff; }
+.grid-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.grid-table th, .grid-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.grid-table th { font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+.offer-text { white-space: pre-wrap; background: var(--bg); padding: 12px; border-radius: 8px; font-size: 0.85rem; max-height: 400px; overflow: auto; }

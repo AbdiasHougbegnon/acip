@@ -8,7 +8,8 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router'
     <nav class="topbar">
       <span class="brand">ACIP</span>
       <a routerLink="/profil" routerLinkActive="current">Profil</a>
-      <span class="soon" title="Étapes suivantes">Offres · Candidatures · Tableau de bord</span>
+      <a routerLink="/offres" routerLinkActive="current">Offres</a>
+      <span class="soon" title="Étapes suivantes">Candidatures · Tableau de bord</span>
     </nav>
     <div class="container"><router-outlet /></div>
   `,

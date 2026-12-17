@@ -1,0 +1,146 @@
+<header class="page-head">
+  <div>
+    <h1>Offres</h1>
+    <p class="muted">Importe une offre : la Crew « Job Intelligence » en tire les exigences et les mots-clés ATS, sur ton PC.</p>
+  </div>
+</header>
+
+@if (message(); as m) {
+  <div class="notice" [class.error]="m.kind === 'error'" role="status">
+    <span>{{ m.text }}</span>
+    <button type="button" class="link" aria-label="Fermer" (click)="message.set(null)">×</button>
+  </div>
+}
+
+<div class="layout">
+  <aside class="side">
+    <section class="card">
+      <h2>Importer une offre</h2>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" [class.on]="mode() === 'text'" [attr.aria-selected]="mode() === 'text'" (click)="mode.set('text')">Texte</button>
+        <button type="button" role="tab" [class.on]="mode() === 'url'" [attr.aria-selected]="mode() === 'url'" (click)="mode.set('url')">Adresse</button>
+        <button type="button" role="tab" [class.on]="mode() === 'file'" [attr.aria-selected]="mode() === 'file'" (click)="mode.set('file')">Fichier</button>
+      </div>
+      @switch (mode()) {
+        @case ('text') {
+          <textarea class="offer-input" rows="9" aria-label="Texte de l'offre" placeholder="Colle ici le texte complet de l'annonce"
+                    [value]="text()" (input)="text.set($any($event.target).value)"></textarea>
+          <button type="button" class="primary" [disabled]="busy() || text().trim().length === 0" (click)="submit()">
+            {{ busy() ? 'Import…' : 'Analyser cette offre' }}
+          </button>
+        }
+        @case ('url') {
+          <input type="text" class="offer-input" aria-label="Adresse de l'offre" placeholder="https://carrieres.exemple.fr/offres/…"
+                 [value]="url()" (input)="url.set($any($event.target).value)" />
+          <p class="small muted">Site carrières, La Bonne Alternance, France Travail… Pour LinkedIn et Indeed, colle le texte : leurs conditions interdisent la lecture automatique.</p>
+          <button type="button" class="primary" [disabled]="busy() || url().trim().length === 0" (click)="submit()">
+            {{ busy() ? 'Lecture de la page…' : 'Lire et analyser' }}
+          </button>
+        }
+        @case ('file') {
+          <label class="upload">
+            <input type="file" accept=".pdf,.docx,.txt" [disabled]="busy()" (change)="upload($event)" />
+            <span>{{ busy() ? 'Envoi…' : 'Choisir un PDF, DOCX ou TXT' }}</span>
+          </label>
+        }
+      }
+    </section>
+
+    <section class="card">
+      <h2>Mes offres <span class="count">{{ offers().length }}</span></h2>
+      <ul class="versions">
+        @for (offer of offers(); track offer.id) {
+          <li [class.active]="selected()?.offer?.id === offer.id">
+            <button type="button" class="offer-link" (click)="open(offer)">{{ label(offer) }}</button>
+            <div class="small muted">{{ offer.company ?? '—' }} · {{ offer.location ?? '—' }}</div>
+            <div class="small muted">{{ offer.createdAt | date: 'dd/MM/yyyy HH:mm' }}</div>
+            @switch (offer.status) {
+              @case ('ANALYZING') { <div class="status pending">Analyse en cours…</div> }
+              @case ('FAILED') { <div class="status failed">{{ offer.analysisError }}</div> }
+            }
+          </li>
+        } @empty {
+          <li class="muted">Aucune offre pour l'instant.</li>
+        }
+      </ul>
+    </section>
+  </aside>
+
+  <main class="main">
+    @if (selected(); as d) {
+      <section id="offer-detail" class="card" tabindex="-1">
+        <div class="review-head">
+          <div>
+            <h2>{{ d.analysis?.title ?? d.offer.title ?? 'Offre' }}</h2>
+            <p class="muted small">
+              {{ d.analysis?.company ?? '—' }} · {{ d.analysis?.location ?? '—' }}
+              @if (d.offer.url) { · <a [href]="d.offer.url" target="_blank" rel="noopener noreferrer">annonce d'origine</a> }
+            </p>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="link" (click)="reanalyze(d.offer)">Relancer l'analyse</button>
+            <button type="button" class="link danger" (click)="remove(d.offer)">Supprimer</button>
+          </div>
+        </div>
+
+        @if (d.offer.status === 'ANALYZING') {
+          <p class="status pending">Analyse en cours sur ton PC… La page se met à jour seule.</p>
+        } @else if (d.offer.status === 'FAILED') {
+          <p class="status failed">{{ d.offer.analysisError }}</p>
+        }
+
+        @if (d.analysis; as a) {
+          <dl class="facts">
+            <div><dt>Contrat</dt><dd>{{ a.contractType ?? '—' }}</dd></div>
+            <div><dt>Rythme</dt><dd>{{ a.rhythm ?? '—' }}</dd></div>
+            <div><dt>Début</dt><dd>{{ a.startDate ?? '—' }}</dd></div>
+            <div><dt>Durée</dt><dd>{{ a.durationMonths ? a.durationMonths + ' mois' : '—' }}</dd></div>
+            <div><dt>Niveau demandé</dt><dd>{{ a.educationLevel ?? '—' }}</dd></div>
+            <div><dt>Télétravail</dt><dd>{{ a.remote ?? '—' }}</dd></div>
+          </dl>
+          @if (a.profileSummary) { <p>{{ a.profileSummary }}</p> }
+
+          <h3>Mots-clés ATS <span class="count">{{ a.keywords.length }}</span></h3>
+          <p class="small muted">Poids de 1 à 10 calculé par le code : répétition, place dans l'offre, exigence obligatoire.</p>
+          <div class="chips">
+            @for (k of a.keywords; track k.term) {
+              <span class="chip" [class]="'chip ' + keywordSize(k.weight)" [title]="'poids ' + k.weight + (k.mandatory ? ', obligatoire' : '')">
+                {{ k.term }} <b>{{ k.weight }}</b>@if (k.mandatory) {<span class="req">*</span>}
+              </span>
+            }
+          </div>
+
+          <h3>Exigences <span class="count">{{ a.requirements.length }}</span> <span class="small muted">dont {{ mandatoryCount() }} obligatoires</span></h3>
+          <table class="grid-table">
+            <thead><tr><th>Exigence</th><th>Type</th><th>Obligatoire</th><th>Importance</th></tr></thead>
+            <tbody>
+              @for (r of a.requirements; track r.text) {
+                <tr>
+                  <td>{{ r.text }}</td>
+                  <td>{{ categoryLabels[r.category] ?? r.category }}</td>
+                  <td>{{ r.mandatory ? 'oui' : 'non' }}</td>
+                  <td>{{ '●'.repeat(r.importance) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+
+          <h3>Missions</h3>
+          <ul>@for (m of a.missions; track m) { <li>{{ m }}</li> }</ul>
+
+          @if (a.eliminatory.length) {
+            <h3>Critères éliminatoires</h3>
+            <ul class="todo">@for (e of a.eliminatory; track e) { <li>{{ e }}</li> }</ul>
+          }
+        }
+
+        <button type="button" class="link" (click)="showText.set(!showText())">
+          {{ showText() ? "Masquer le texte de l'offre" : "Voir le texte de l'offre" }}
+        </button>
+        @if (showText()) { <pre class="offer-text">{{ d.text }}</pre> }
+      </section>
+    } @else {
+      <section class="card"><p class="muted">Choisis une offre ou importe-en une.</p></section>
+    }
+  </main>
+</div>

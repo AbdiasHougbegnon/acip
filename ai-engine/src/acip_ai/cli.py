@@ -31,6 +31,7 @@ FALLBACK_ROUTES = [
         ModelRoute(role=role, model="qwen3.5", options={"think": False})
         for role in (
             "extraction",
+            "analyse_offre",
             "matching_explication",
             "strategie_expert",
             "redaction_cv",

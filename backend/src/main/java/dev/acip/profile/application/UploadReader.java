@@ -101,7 +101,7 @@ public class UploadReader {
 		return clean(raw);
 	}
 
-	static String clean(String raw) {
+	public static String clean(String raw) {
 		String text = raw.replace("\r\n", "\n")
 			.replace('\r', '\n')
 			.replaceAll("[\\p{Cc}&&[^\\n\\t]]", "")

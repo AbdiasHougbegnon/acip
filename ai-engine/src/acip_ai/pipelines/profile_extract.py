@@ -8,8 +8,6 @@ e-mail, téléphone) qui n'apparaît pas dans le texte donne lieu à une questio
 Le brouillon n'entre jamais seul dans le profil : l'utilisateur le relit et l'enregistre lui-même.
 """
 
-import re
-import unicodedata
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -18,6 +16,7 @@ from pydantic.alias_generators import to_camel
 
 from ..contracts import LeasedTask
 from ..llm import Outcome, PipelineError, TaskContext, generate_structured, run_metadata
+from ..text import _fold, _unique, month
 
 TASK_TYPE = "profile.extract"
 PROMPT_VERSION = "profile-extract.v2"
@@ -199,38 +198,3 @@ def clean(extracted: ExtractedProfile, source: str) -> tuple[dict[str, Any], lis
 
     profile = extracted.model_dump(mode="json", by_alias=True, exclude={"questions"})
     return profile, _unique(questions)
-
-
-_MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
-_SLASH = re.compile(r"^(0?[1-9]|1[0-2])[/.-](\d{4})$")
-
-
-def month(value: str | None) -> str | None:
-    """AAAA-MM, ou MM/AAAA converti ; toute autre forme devient null (une question le signalera)."""
-    if not value:
-        return None
-    value = value.strip()
-    if _MONTH.match(value):
-        return value
-    slash = _SLASH.match(value)
-    if slash:
-        return f"{slash.group(2)}-{int(slash.group(1)):02d}"
-    return None
-
-
-def _fold(value: str) -> str:
-    """Minuscules, sans accents ni ponctuation ni espaces : compare « Démo S.A.S » et « demo sas »."""
-    decomposed = unicodedata.normalize("NFKD", value.casefold())
-    return re.sub(r"[\W_]+", "", "".join(c for c in decomposed if not unicodedata.combining(c)))
-
-
-def _unique(values: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for raw in values:
-        value = raw.strip() if raw else ""
-        key = _fold(value)
-        if value and key not in seen:
-            seen.add(key)
-            out.append(value)
-    return out
