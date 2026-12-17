@@ -1,0 +1,132 @@
+package dev.acip.cv.api;
+
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.List;
+import java.util.UUID;
+
+import dev.acip.cv.application.CvService;
+import dev.acip.cv.application.CvService.CvVersion;
+import dev.acip.cv.render.CvDocxRenderer;
+import dev.acip.cv.render.CvPdfRenderer;
+import dev.acip.offers.application.OfferService;
+import dev.acip.profile.application.ProfileDocumentService;
+import dev.acip.profile.application.ProfileExceptions;
+import dev.acip.profile.domain.ProfileDocument;
+
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** CV par offre : génération d'une nouvelle version, versions, contenu, PDF et DOCX avec ou sans photo. */
+@RestController
+class CvController {
+
+	private final CvService cvs;
+
+	private final OfferService offers;
+
+	private final ProfileDocumentService documents;
+
+	private final CvPdfRenderer pdf;
+
+	private final CvDocxRenderer docx;
+
+	CvController(CvService cvs, OfferService offers, ProfileDocumentService documents, CvPdfRenderer pdf,
+			CvDocxRenderer docx) {
+		this.cvs = cvs;
+		this.offers = offers;
+		this.documents = documents;
+		this.pdf = pdf;
+		this.docx = docx;
+	}
+
+	@PostMapping("/api/v1/offers/{offerId}/cv")
+	ResponseEntity<CvVersion> generate(@PathVariable UUID offerId) {
+		return ResponseEntity.status(HttpStatus.CREATED).body(this.cvs.generate(offerId));
+	}
+
+	@GetMapping("/api/v1/offers/{offerId}/cv")
+	List<CvVersion> versions(@PathVariable UUID offerId) {
+		return this.cvs.list(offerId);
+	}
+
+	@GetMapping("/api/v1/cv/{id}")
+	CvVersion get(@PathVariable UUID id) {
+		return this.cvs.get(id);
+	}
+
+	@GetMapping("/api/v1/cv/{id}/pdf")
+	ResponseEntity<byte[]> pdf(@PathVariable UUID id, @RequestParam(defaultValue = "true") boolean photo,
+			@RequestParam(defaultValue = "false") boolean download) {
+		CvVersion cv = ready(id);
+		Photo picture = photo ? photo() : null;
+		byte[] body = this.pdf.render(cv.cv(), picture == null ? null : picture.bytes(), title(cv));
+		return file(body, "application/pdf", filename(cv, photo, "pdf"), download);
+	}
+
+	@GetMapping("/api/v1/cv/{id}/docx")
+	ResponseEntity<byte[]> docx(@PathVariable UUID id, @RequestParam(defaultValue = "true") boolean photo) {
+		CvVersion cv = ready(id);
+		Photo picture = photo ? photo() : null;
+		byte[] body = this.docx.render(cv.cv(), picture == null ? null : picture.bytes(),
+				picture != null && picture.png(), title(cv));
+		return file(body, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				filename(cv, photo, "docx"), true);
+	}
+
+	private CvVersion ready(UUID id) {
+		CvVersion cv = this.cvs.get(id);
+		if (cv.cv() == null) {
+			throw new CvService.CvException("Ce CV n'est pas encore généré.");
+		}
+		return cv;
+	}
+
+	private record Photo(byte[] bytes, boolean png) {
+	}
+
+	private Photo photo() {
+		try {
+			ProfileDocument active = this.documents.activePhoto();
+			return new Photo(this.documents.content(active), active.mediaType().contains("png"));
+		}
+		catch (ProfileExceptions.DocumentNotFound ex) {
+			return null;
+		}
+	}
+
+	private String title(CvVersion cv) {
+		var h = cv.cv().path("header");
+		return ("CV " + h.path("firstName").asString("") + " " + h.path("lastName").asString("")).strip();
+	}
+
+	private String filename(CvVersion cv, boolean photo, String extension) {
+		var h = cv.cv().path("header");
+		String company = this.offers.get(cv.offerId()).company();
+		String raw = String.join("_", "CV", h.path("firstName").asString(""), h.path("lastName").asString(""),
+				company == null ? "" : company, "v" + cv.version()) + (photo ? "" : "_sans-photo");
+		String ascii = Normalizer.normalize(raw, Normalizer.Form.NFKD).replaceAll("\\p{M}", "")
+			.replaceAll("[^A-Za-z0-9_-]+", "-")
+			.replaceAll("-{2,}", "-");
+		return ascii + "." + extension;
+	}
+
+	private static ResponseEntity<byte[]> file(byte[] body, String type, String filename, boolean download) {
+		ContentDisposition disposition = (download ? ContentDisposition.attachment() : ContentDisposition.inline())
+			.filename(filename, StandardCharsets.UTF_8)
+			.build();
+		return ResponseEntity.ok()
+			.header(HttpHeaders.CONTENT_TYPE, type)
+			.header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+			.header(HttpHeaders.CACHE_CONTROL, "no-store")
+			.header("X-Content-Type-Options", "nosniff")
+			.body(body);
+	}
+}

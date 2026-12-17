@@ -95,6 +95,27 @@ export type OfferDetail = {
   match: Match | null
 }
 
+export type CvStatus = 'GENERATING' | 'READY' | 'BLOCKED' | 'FAILED'
+export type CvCheck = { level: 'BLOQUANT' | 'ATTENTION'; where: string; message: string }
+export type CvAdded = { kind: 'COMPETENCE' | 'MISSION'; text: string; where: string; terms?: string[] }
+export type CvContent = {
+  title: string
+  summary: string
+  added: CvAdded[]
+  checks: CvCheck[]
+  keywords: { covered: string[]; missing: string[] }
+}
+export type CvVersion = {
+  id: string
+  offerId: string
+  version: number
+  status: CvStatus
+  profileVersion: number
+  cv: CvContent | null
+  error: string | null
+  createdAt: string
+}
+
 @Injectable({ providedIn: 'root' })
 export class OffersApi {
   private readonly http = inject(HttpClient)
@@ -124,6 +145,18 @@ export class OffersApi {
 
   reanalyze(id: string): Promise<OfferSummary> {
     return firstValueFrom(this.http.post<OfferSummary>(`${this.base}/${id}/reanalyze`, null))
+  }
+
+  cvVersions(offerId: string): Promise<CvVersion[]> {
+    return firstValueFrom(this.http.get<CvVersion[]>(`${this.base}/${offerId}/cv`))
+  }
+
+  generateCv(offerId: string): Promise<CvVersion> {
+    return firstValueFrom(this.http.post<CvVersion>(`${this.base}/${offerId}/cv`, null))
+  }
+
+  cvFile(cvId: string, format: 'pdf' | 'docx', photo: boolean, download = true): string {
+    return `/api/v1/cv/${cvId}/${format}?photo=${photo}${format === 'pdf' ? `&download=${download}` : ''}`
   }
 
   delete(id: string): Promise<void> {

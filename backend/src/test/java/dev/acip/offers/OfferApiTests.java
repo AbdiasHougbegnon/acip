@@ -29,9 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Parcours HTTP des offres : import, analyse par le worker, doublon, refus, nouvelle analyse, suppression. */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
-class OfferApiTests {
+public class OfferApiTests {
 
-	static final String OFFER = """
+	public static final String OFFER = """
 			Alternance — Développeur Java (H/F) chez Exemple SA, Nanterre (92).
 			Rythme : 3 semaines en entreprise, 1 semaine à l'école. Début : septembre 2027.
 			Missions : développer des API REST en Java et Spring Boot, écrire des tests automatisés.

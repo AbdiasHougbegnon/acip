@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import dev.acip.cv.application.CvService;
 import dev.acip.offers.application.InvalidOfferException;
 import dev.acip.offers.application.OfferMatchService;
 import dev.acip.offers.application.OfferMatchService.Match;
@@ -36,9 +37,12 @@ class OfferController {
 
 	private final OfferMatchService matches;
 
-	OfferController(OfferService offers, OfferMatchService matches) {
+	private final CvService cvs;
+
+	OfferController(OfferService offers, OfferMatchService matches, CvService cvs) {
 		this.offers = offers;
 		this.matches = matches;
+		this.cvs = cvs;
 	}
 
 	record OfferSummary(UUID id, JobOffer.Source source, String url, String title, String company, String location,
@@ -101,6 +105,7 @@ class OfferController {
 	@DeleteMapping("/{id}")
 	ResponseEntity<Void> delete(@PathVariable UUID id) {
 		this.matches.scrub(id);
+		this.cvs.scrubForOffer(id);
 		this.offers.delete(id);
 		return ResponseEntity.noContent().build();
 	}

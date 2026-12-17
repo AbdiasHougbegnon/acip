@@ -2,6 +2,7 @@ package dev.acip.web;
 
 import dev.acip.aitasks.application.AiTaskNotFoundException;
 import dev.acip.aitasks.application.LeaseConflictException;
+import dev.acip.cv.application.CvService;
 import dev.acip.offers.application.InvalidOfferException;
 import dev.acip.offers.application.OfferService;
 import dev.acip.profile.application.InvalidUploadException;
@@ -62,6 +63,13 @@ class ApiExceptionHandler {
 	ProblemDetail offerNotFound(OfferService.OfferNotFoundException ex) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
 		problem.setTitle("Introuvable");
+		return problem;
+	}
+
+	@ExceptionHandler(CvService.CvException.class)
+	ProblemDetail cv(CvService.CvException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
+		problem.setTitle("CV indisponible");
 		return problem;
 	}
 }

@@ -70,7 +70,7 @@ def test_document_is_sent_as_delimited_data_with_strict_options(mock, settings, 
     assert set(schema["required"]) == set(schema["properties"]), "chaque clé est exigée du modèle"
     experience = schema["$defs"]["Experience"]
     assert set(experience["required"]) == set(experience["properties"])
-    assert body(complete)["run"]["promptVersion"] == "profile-extract.v2"
+    assert body(complete)["run"]["promptVersion"] == "profile-extract.v3"
 
 
 def test_draft_is_cleaned_and_unsupported_facts_become_questions(mock, settings, backend, ollama) -> None:

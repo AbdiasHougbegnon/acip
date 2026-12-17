@@ -95,6 +95,7 @@ class ProfileApiTests {
 		Map<String, Object> payload = this.tasks.readJson(leased.payloadJson());
 		assertThat(payload.get("documentId")).isEqualTo(documentId);
 		assertThat((String) payload.get("text")).contains("Démo SAS");
+		assertThat(payload.get("knownNames")).as("aucun nom connu avant le premier enregistrement").isEqualTo(List.of("", ""));
 		Map<String, Object> experience = Map.of("company", "Démo SAS", "title", "Stagiaire développeur",
 				"contractType", "STAGE", "startDate", "2025-02", "endDate", "2025-07", "missions",
 				List.of("Développement d'API Java"));

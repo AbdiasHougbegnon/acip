@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Reconnaissance des fichiers par leur contenu et lecture du texte (PDF, DOCX, TXT). */
-class UploadReaderTests {
+public class UploadReaderTests {
 
 	private final UploadReader reader = new UploadReader();
 
@@ -92,7 +92,7 @@ class UploadReaderTests {
 		}
 	}
 
-	static byte[] png(int width, int height) throws IOException {
+	public static byte[] png(int width, int height) throws IOException {
 		BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		ImageIO.write(image, "png", out);

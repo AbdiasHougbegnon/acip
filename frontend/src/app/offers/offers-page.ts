@@ -1,7 +1,9 @@
 import { DatePipe } from '@angular/common'
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 
-import { OffersApi, type Condition, type Level, type OfferDetail, type OfferSummary } from '../core/offers-api'
+import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser'
+
+import { OffersApi, type Condition, type CvVersion, type Level, type OfferDetail, type OfferSummary } from '../core/offers-api'
 import { errorMessage } from '../core/profile-api'
 
 type ImportMode = 'text' | 'url' | 'file'
@@ -41,6 +43,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 })
 export class OffersPage {
   private readonly api = inject(OffersApi)
+  private readonly sanitizer = inject(DomSanitizer)
 
   protected readonly mode = signal<ImportMode>('text')
   protected readonly text = signal('')
@@ -55,6 +58,17 @@ export class OffersPage {
   protected readonly levelLabels = LEVEL_LABELS
   protected readonly conditionLabels = CONDITION_LABELS
   protected readonly levels: Level[] = ['EXACT', 'PARTIEL', 'INDIRECT', 'ABSENT', 'INCONNU']
+
+  protected readonly cvs = signal<CvVersion[]>([])
+  protected readonly cvSelected = signal<CvVersion | null>(null)
+  protected readonly cvPhoto = signal(true)
+  protected readonly cvBusy = signal(false)
+  protected readonly cvPreview = computed<SafeResourceUrl | null>(() => {
+    const cv = this.cvSelected()
+    if (!cv || !cv.cv) return null
+    return this.sanitizer.bypassSecurityTrustResourceUrl(this.api.cvFile(cv.id, 'pdf', this.cvPhoto(), false))
+  })
+  protected readonly cvBlocking = computed(() => this.cvSelected()?.cv?.checks.filter((c) => c.level === 'BLOQUANT') ?? [])
 
   protected readonly mandatoryCount = computed(
     () => this.selected()?.analysis?.requirements.filter((r) => r.mandatory).length ?? 0,
@@ -77,7 +91,9 @@ export class OffersPage {
           await this.open(fresh, false)
         }
       }
-      if (this.offers().some((o) => o.status === 'ANALYZING' || o.matchStatus === 'COMPUTING')) this.startPolling()
+      if (this.selected()) await this.refreshCvs()
+      const generating = this.cvs().some((c) => c.status === 'GENERATING')
+      if (generating || this.offers().some((o) => o.status === 'ANALYZING' || o.matchStatus === 'COMPUTING')) this.startPolling()
       else this.stopPolling()
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
@@ -129,6 +145,8 @@ export class OffersPage {
     try {
       this.selected.set(await this.api.detail(offer.id))
       if (!scroll) return
+      this.cvSelected.set(null)
+      await this.refreshCvs()
       this.showText.set(false)
       setTimeout(() => globalThis.document?.getElementById('offer-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (error) {
@@ -163,6 +181,37 @@ export class OffersPage {
 
   protected keywordSize(weight: number): string {
     return weight >= 8 ? 'kw-strong' : weight >= 5 ? 'kw-medium' : 'kw-light'
+  }
+
+  private async refreshCvs(): Promise<void> {
+    const offer = this.selected()
+    if (!offer) return
+    const versions = await this.api.cvVersions(offer.offer.id)
+    this.cvs.set(versions)
+    const current = this.cvSelected()
+    this.cvSelected.set(versions.find((v) => v.id === current?.id) ?? versions[0] ?? null)
+  }
+
+  protected async generateCv(): Promise<void> {
+    const offer = this.selected()
+    if (!offer) return
+    this.cvBusy.set(true)
+    try {
+      const created = await this.api.generateCv(offer.offer.id)
+      this.cvSelected.set(created)
+      await this.refreshCvs()
+      this.startPolling()
+      this.message.set({ kind: 'ok', text: 'Génération du CV lancée : deux agents travaillent sur ton PC, compte 10 à 20 minutes.' })
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    } finally {
+      this.cvBusy.set(false)
+    }
+  }
+
+  protected cvFile(format: 'pdf' | 'docx', photo: boolean): string {
+    const cv = this.cvSelected()
+    return cv ? this.api.cvFile(cv.id, format, photo) : '#'
   }
 
   protected scoreClass(value: number | null): string {

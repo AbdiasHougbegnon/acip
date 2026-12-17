@@ -50,8 +50,11 @@ public class ProfileDocumentService {
 
 	private final Validator validator;
 
+	private final ProfileService profiles;
+
 	public ProfileDocumentService(JdbcProfileStore store, FileStorage files, UploadReader reader, AiTaskService tasks,
-			JsonMapper json, Validator validator) {
+			JsonMapper json, Validator validator, ProfileService profiles) {
+		this.profiles = profiles;
 		this.store = store;
 		this.files = files;
 		this.reader = reader;
@@ -90,9 +93,15 @@ public class ProfileDocumentService {
 		this.store.insertDocument(id, kind, this.store.nextVersion(kind), safeName(filename), type.mediaType,
 				content.length, sha256(content), storageName, text, status, error);
 		if (status == ExtractionStatus.PENDING) {
+			// Le nom déjà enregistré est transmis pour être masqué avant l'envoi au modèle (avec e-mail, téléphone,
+			// liens et adresse, que le worker repère lui-même).
+			ProfileData.Identity identity = this.profiles.get().data().identity();
+			List<String> knownNames = java.util.stream.Stream.of(identity.firstName(), identity.lastName())
+				.map(n -> n == null ? "" : n)
+				.toList();
 			AiTask task = this.tasks
-				.enqueue(EXTRACT_TASK_TYPE, Map.of("documentId", id.toString(), "text", text), 10,
-						"profile-extract-" + id)
+				.enqueue(EXTRACT_TASK_TYPE, Map.of("documentId", id.toString(), "text", text, "knownNames", knownNames),
+						10, "profile-extract-" + id)
 				.task();
 			this.store.attachExtractionTask(id, task.id());
 		}

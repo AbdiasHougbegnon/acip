@@ -171,6 +171,53 @@
             </section>
           }
 
+          <section class="match">
+            <div class="review-head">
+              <h3>CV pour cette offre</h3>
+              <button type="button" class="primary" [disabled]="cvBusy() || d.match?.status !== 'DONE'" (click)="generateCv()">
+                {{ cvs().length ? 'Générer une nouvelle version' : 'Générer le CV' }}
+              </button>
+            </div>
+            @if (d.match?.status !== 'DONE') { <p class="small muted">Disponible quand la comparaison avec ton profil est terminée.</p> }
+            @if (cvs().length) {
+              <div class="tabs">
+                @for (v of cvs(); track v.id) {
+                  <button type="button" [class.on]="cvSelected()?.id === v.id" (click)="cvSelected.set(v)">
+                    v{{ v.version }} · {{ v.status === 'GENERATING' ? 'en cours…' : v.status === 'READY' ? 'prêt' : v.status === 'BLOCKED' ? 'bloqué' : 'échec' }}
+                  </button>
+                }
+              </div>
+            }
+            @if (cvSelected(); as cv) {
+              @switch (cv.status) {
+                @case ('GENERATING') { <p class="status pending">Les agents rédigent le CV sur ton PC… La page se met à jour seule.</p> }
+                @case ('FAILED') { <p class="status failed">{{ cv.error }}</p> }
+              }
+              @if (cv.cv; as c) {
+                @if (cvBlocking().length) {
+                  <div class="notice error"><span><b>CV bloqué : un fait ne correspond pas à ton profil.</b>
+                    @for (k of cvBlocking(); track $index) { <br />{{ k.where }} — {{ k.message }} }</span></div>
+                }
+                @if (c.added.length) {
+                  <div class="notice warn-notice"><span><b>Ajouté au CV — à confirmer ({{ c.added.length }})</b>
+                    @for (item of c.added; track $index) { <br />{{ item.kind === 'COMPETENCE' ? 'Compétence' : 'Mission' }} : {{ item.text }} <span class="muted">({{ item.where }})</span> }
+                  </span></div>
+                }
+                @for (k of c.checks; track $index) {
+                  @if (k.level === 'ATTENTION') { <p class="small status pending">{{ k.where }} — {{ k.message }}</p> }
+                }
+                <p class="small"><b>Mots-clés de l'offre dans le CV :</b> {{ c.keywords.covered.length }} sur {{ c.keywords.covered.length + c.keywords.missing.length }}
+                  @if (c.keywords.missing.length) { <span class="muted">— absents : {{ c.keywords.missing.join(', ') }}</span> }</p>
+                <div class="row-actions cv-actions">
+                  <label class="field check"><input type="checkbox" [checked]="cvPhoto()" (change)="cvPhoto.set($any($event.target).checked)" /> Avec photo</label>
+                  <a [href]="cvFile('pdf', cvPhoto())">Télécharger le PDF</a>
+                  <a [href]="cvFile('docx', cvPhoto())">Télécharger le DOCX</a>
+                </div>
+                @if (cvPreview(); as url) { <iframe class="cv-preview" title="Aperçu du CV" [src]="url"></iframe> }
+              }
+            }
+          </section>
+
           <h3>Mots-clés ATS <span class="count">{{ a.keywords.length }}</span></h3>
           <p class="small muted">Poids de 1 à 10 calculé par le code : répétition, place dans l'offre, exigence obligatoire.</p>
           <div class="chips">
