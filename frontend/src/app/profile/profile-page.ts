@@ -217,6 +217,8 @@ export class ProfilePage {
   protected async openReview(document: ProfileDocument): Promise<void> {
     try {
       this.review.set({ document, extraction: await this.api.extraction(document.id) })
+      // Le panneau s'affiche en haut de la colonne principale, souvent hors de l'écran : on l'amène sous les yeux.
+      setTimeout(() => globalThis.document?.getElementById('review')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (error) {
       this.fail(error)
     }

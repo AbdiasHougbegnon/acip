@@ -116,6 +116,6 @@ textarea { resize: vertical; }
 
 .review { border-color: var(--accent); }
 .review-head { display: flex; justify-content: space-between; gap: 12px; }
-.review-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 12px 0; }
-.review-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
-.review-item span:first-child { font-weight: 500; }
+.review-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 12px 0; }
+.review-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.review-item span:first-child { font-weight: 500; flex: 1; }
