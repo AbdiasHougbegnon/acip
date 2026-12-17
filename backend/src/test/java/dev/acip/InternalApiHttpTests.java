@@ -47,6 +47,7 @@ class InternalApiHttpTests {
 		String key = "http-" + System.nanoTime();
 		Map<String, Object> created = body(client().post()
 			.uri("/api/v1/ai-tasks")
+			.header("X-Requested-By", "acip")
 			.contentType(MediaType.APPLICATION_JSON)
 			.body(Map.of("type", "http.flow", "payload", Map.of("role", "extraction"), "priority", 0,
 					"idempotencyKey", key))

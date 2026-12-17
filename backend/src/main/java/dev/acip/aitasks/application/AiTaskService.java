@@ -79,6 +79,10 @@ public class AiTaskService {
 		}
 	}
 
+	public void cancelAndScrub(UUID id, String reason) {
+		this.store.cancelAndScrub(id, reason);
+	}
+
 	public int reapExpiredLeases() {
 		return this.store.reapExpiredLeases();
 	}

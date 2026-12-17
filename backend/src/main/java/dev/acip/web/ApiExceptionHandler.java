@@ -2,6 +2,8 @@ package dev.acip.web;
 
 import dev.acip.aitasks.application.AiTaskNotFoundException;
 import dev.acip.aitasks.application.LeaseConflictException;
+import dev.acip.profile.application.InvalidUploadException;
+import dev.acip.profile.application.ProfileExceptions;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -21,6 +23,27 @@ class ApiExceptionHandler {
 
 	@ExceptionHandler(AiTaskNotFoundException.class)
 	ProblemDetail notFound(AiTaskNotFoundException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+		problem.setTitle("Introuvable");
+		return problem;
+	}
+
+	@ExceptionHandler(InvalidUploadException.class)
+	ProblemDetail invalidUpload(InvalidUploadException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
+		problem.setTitle("Fichier refusé");
+		return problem;
+	}
+
+	@ExceptionHandler(ProfileExceptions.VersionConflict.class)
+	ProblemDetail profileConflict(ProfileExceptions.VersionConflict ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+		problem.setTitle("Profil modifié entre-temps");
+		return problem;
+	}
+
+	@ExceptionHandler(ProfileExceptions.DocumentNotFound.class)
+	ProblemDetail documentNotFound(ProfileExceptions.DocumentNotFound ex) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
 		problem.setTitle("Introuvable");
 		return problem;

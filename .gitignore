@@ -16,9 +16,10 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Node (frontend, à partir de I3)
+# Node (interface Angular)
 node_modules/
 frontend/dist/
+frontend/.angular/
 
 # IDE et système
 .idea/

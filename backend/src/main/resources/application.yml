@@ -15,6 +15,10 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
 
 server:
   address: 127.0.0.1
@@ -27,6 +31,9 @@ management:
         include: health,info
 
 acip:
+  storage:
+    # Fichiers téléversés (document du profil, photo) : hors du dépôt Git, ignoré par .gitignore.
+    dir: ${ACIP_STORAGE_DIR:../data/files}
   internal:
     # Jeton partagé avec le worker IA. Vide = API interne fermée.
     token: ${ACIP_WORKER_TOKEN:}

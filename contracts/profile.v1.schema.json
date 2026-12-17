@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acip.local/contracts/profile.v1.schema.json",
+  "title": "Profil du candidat (v1)",
+  "description": "Contenu de la table profile.data et du brouillon renvoyé par la tâche profile.extract. Dates au format AAAA-MM. Faits verrouillés : identité, formations, diplômes et niveaux, certifications, noms des entreprises et dates.",
+  "type": "object",
+  "$defs": {
+    "month": { "type": ["string", "null"], "pattern": "^\\d{4}-(0[1-9]|1[0-2])$" },
+    "text": { "type": ["string", "null"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "origin": {
+      "type": ["object", "null"],
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["DOCUMENT", "USER", "AGENT"] },
+        "documentId": { "type": ["string", "null"], "format": "uuid" }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "firstName": { "$ref": "#/$defs/text" },
+        "lastName": { "$ref": "#/$defs/text" },
+        "email": { "$ref": "#/$defs/text" },
+        "phone": { "$ref": "#/$defs/text" },
+        "address": { "$ref": "#/$defs/text" },
+        "city": { "$ref": "#/$defs/text" },
+        "postalCode": { "$ref": "#/$defs/text" },
+        "department": { "$ref": "#/$defs/text" },
+        "linkedin": { "$ref": "#/$defs/text" },
+        "github": { "$ref": "#/$defs/text" },
+        "portfolio": { "$ref": "#/$defs/text" }
+      }
+    },
+    "education": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "school": { "$ref": "#/$defs/text" },
+        "program": { "$ref": "#/$defs/text" },
+        "degree": { "$ref": "#/$defs/text" },
+        "degreeLevel": { "$ref": "#/$defs/text" },
+        "specialty": { "$ref": "#/$defs/text" },
+        "startDate": { "$ref": "#/$defs/month" },
+        "endDate": { "$ref": "#/$defs/month" },
+        "current": { "type": ["boolean", "null"] },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
+    },
+    "certification": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "$ref": "#/$defs/text" },
+        "issuer": { "$ref": "#/$defs/text" },
+        "date": { "$ref": "#/$defs/month" },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
+    },
+    "experience": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "company": { "$ref": "#/$defs/text" },
+        "title": { "$ref": "#/$defs/text" },
+        "contractType": { "enum": ["STAGE", "ALTERNANCE", "CDD", "CDI", "FREELANCE", "AUTRE", null] },
+        "startDate": { "$ref": "#/$defs/month" },
+        "endDate": { "$ref": "#/$defs/month" },
+        "location": { "$ref": "#/$defs/text" },
+        "missions": { "$ref": "#/$defs/strings" },
+        "achievements": { "$ref": "#/$defs/strings" },
+        "technologies": { "$ref": "#/$defs/strings" },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "$ref": "#/$defs/text" },
+        "description": { "$ref": "#/$defs/text" },
+        "technologies": { "$ref": "#/$defs/strings" },
+        "role": { "$ref": "#/$defs/text" },
+        "results": { "$ref": "#/$defs/text" },
+        "url": { "$ref": "#/$defs/text" },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "$ref": "#/$defs/text" },
+        "category": { "$ref": "#/$defs/text" },
+        "level": { "enum": ["NOTIONS", "INTERMEDIAIRE", "AVANCE", "EXPERT", null] },
+        "evidence": { "$ref": "#/$defs/strings", "description": "Identifiants d'expériences, projets, formations ou certifications qui prouvent la compétence" },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
+    },
+    "language": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "$ref": "#/$defs/text" },
+        "level": { "$ref": "#/$defs/text" },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
+    },
+    "preferences": {
+      "type": "object",
+      "properties": {
+        "rhythm": { "$ref": "#/$defs/text" },
+        "startDate": { "$ref": "#/$defs/month" },
+        "durationMonths": { "type": ["integer", "null"], "minimum": 0 },
+        "locations": { "$ref": "#/$defs/strings" },
+        "remote": { "enum": ["PRESENTIEL", "HYBRIDE", "TELETRAVAIL", "INDIFFERENT", null] }
+      }
+    }
+  },
+  "properties": {
+    "identity": { "$ref": "#/$defs/identity" },
+    "education": { "type": "array", "items": { "$ref": "#/$defs/education" } },
+    "certifications": { "type": "array", "items": { "$ref": "#/$defs/certification" } },
+    "experiences": { "type": "array", "items": { "$ref": "#/$defs/experience" } },
+    "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
+    "skills": { "type": "array", "items": { "$ref": "#/$defs/skill" } },
+    "languages": { "type": "array", "items": { "$ref": "#/$defs/language" } },
+    "preferences": { "$ref": "#/$defs/preferences" }
+  }
+}

@@ -42,6 +42,23 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run pytest
 
+  frontend:
+    name: Interface (Angular 22)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx ng test --watch=false
+      - run: npx ng build
+
   secrets:
     name: Aucun secret dans le dépôt
     runs-on: ubuntu-latest

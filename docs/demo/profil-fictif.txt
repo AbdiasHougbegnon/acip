@@ -1,0 +1,35 @@
+PROFIL FICTIF — DONNÉES DE DÉMONSTRATION (personne, écoles et entreprises inventées)
+
+Alex Démo
+12 rue de l'Exemple, 75011 Paris
+alex.demo@example.org — 06 00 00 00 00
+github.com/alex-demo-fictif
+
+Je cherche une alternance de 24 mois en développement logiciel / data, à partir de septembre 2027,
+rythme 3 semaines en entreprise et 1 semaine à l'école, en Île-de-France (hybride possible).
+
+FORMATION
+- Mastère Ingénierie logicielle et IA, École Exemple d'Informatique (Paris), de septembre 2027 à août 2029 — diplôme Bac+5 (titre RNCP niveau 7).
+- Licence Informatique, Université Fictive de Lyon, 2024-09 à 2027-06, Bac+3.
+
+CERTIFICATIONS
+- Certification Démo Cloud Fondamentaux, organisme Démo Learning, obtenue en 03/2026.
+
+EXPÉRIENCES
+Stage développeur back-end — Nordlys Données SAS (Lyon), avril 2027 à juin 2027
+J'ai développé des API REST en Java 21 et Spring Boot pour l'outil interne de suivi des commandes,
+écrit des tests avec JUnit et Testcontainers, et mis en place un pipeline GitLab CI.
+J'ai aussi fait de la mise en production sur Docker et un peu de supervision.
+Résultat : temps de réponse moyen de l'API divisé par deux.
+
+Job étudiant — Atelier Pixel Fictif (Lyon), été 2025 (juillet 2025 à août 2025)
+Support informatique, installation de postes, scripts PowerShell pour automatiser des tâches.
+
+PROJETS
+- Assistant de révision : application web Angular + Python (FastAPI) qui génère des quiz à partir de cours,
+  avec un modèle de langage local via Ollama. https://github.com/alex-demo-fictif/assistant-revision
+- Tableau de bord énergie : analyse de données ouvertes en Python (pandas), visualisation et API.
+
+COMPÉTENCES
+Java, Spring Boot, Python, SQL, PostgreSQL, Angular, TypeScript, Docker, Git, GitLab CI, Linux, tests automatisés.
+Anglais B2, espagnol notions.

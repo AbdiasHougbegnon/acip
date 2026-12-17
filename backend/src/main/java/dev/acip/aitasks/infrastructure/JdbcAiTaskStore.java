@@ -164,6 +164,27 @@ public class JdbcAiTaskStore {
 			.update() == 1;
 	}
 
+	/**
+	 * Annule une tâche qui n'est pas terminée et efface ses données (payload, résultat) : utilisé quand
+	 * l'utilisateur supprime le document dont la tâche porte le texte. Un worker en cours perd son bail.
+	 */
+	public void cancelAndScrub(UUID id, String reason) {
+		this.jdbc.sql("""
+				UPDATE ai_task
+				   SET status = CASE WHEN status IN ('PENDING', 'LEASED') THEN 'DEAD' ELSE status END,
+				       last_error = CASE WHEN status IN ('PENDING', 'LEASED') THEN :reason ELSE NULL END,
+				       payload = '{}'::jsonb,
+				       result = NULL,
+				       lease_token = NULL,
+				       lease_expires_at = NULL,
+				       updated_at = now()
+				 WHERE id = :id
+				""")
+			.param("reason", reason)
+			.param("id", id)
+			.update();
+	}
+
 	/** Remet en file les tâches dont le bail a expiré et trace chaque tentative perdue. Renvoie leur nombre. */
 	public int reapExpiredLeases() {
 		return this.jdbc.sql("""
