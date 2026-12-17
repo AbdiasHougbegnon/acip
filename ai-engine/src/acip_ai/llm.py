@@ -1,5 +1,6 @@
 """Appels LLM à sortie structurée : schéma JSON imposé à Ollama, validation Pydantic, réessais bornés."""
 
+import copy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -61,6 +62,29 @@ def split_options(route: ModelRoute) -> tuple[dict[str, Any], bool | None]:
     return options, think if isinstance(think, bool) else None
 
 
+def require_all_keys(schema: dict[str, Any]) -> dict[str, Any]:
+    """Rend chaque clé obligatoire dans le schéma envoyé à Ollama (les valeurs restent nullables).
+
+    Mesuré le 17/12/2026 avec qwen3.5 : quand les clés sont facultatives, le modèle omet la plupart des champs et
+    rend un profil presque vide ; quand chaque clé est exigée, il les remplit à partir du texte. La validation
+    Pydantic, elle, garde les valeurs par défaut du modèle.
+    """
+    strict = copy.deepcopy(schema)
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" in node:
+                node["required"] = list(node["properties"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(strict)
+    return strict
+
+
 def generate_structured[T: BaseModel](
     ctx: TaskContext,
     route: ModelRoute,
@@ -74,7 +98,7 @@ def generate_structured[T: BaseModel](
     options, think = split_options(route)
     if extra_options:
         options = {**options, **extra_options}
-    schema = output.model_json_schema()
+    schema = require_all_keys(output.model_json_schema())
     conversation = list(messages)
     last_error = ""
     for _ in range(max_attempts):

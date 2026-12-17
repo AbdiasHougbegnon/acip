@@ -20,7 +20,7 @@ from ..contracts import LeasedTask
 from ..llm import Outcome, PipelineError, TaskContext, generate_structured, run_metadata
 
 TASK_TYPE = "profile.extract"
-PROMPT_VERSION = "profile-extract.v1"
+PROMPT_VERSION = "profile-extract.v2"
 ROLE = "extraction"
 MAX_INPUT_CHARS = 24_000
 

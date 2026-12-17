@@ -37,3 +37,8 @@ jamais être réécrits par un agent ; compétences et missions sont libres.
 - Angular 22 exige Node 22.22 ou plus récent.
 - Mesure sur ce portable : llama3.2 extrait en 1 min 49 un document d'une page, mais oublie l'identité, les formations
   et les expériences. L'extraction doit donc rester sur qwen3.5 (route par défaut).
+- Mesure du 17/12/2026 avec qwen3.5 sur le profil fictif : avec un schéma JSON aux clés facultatives, le modèle rend
+  un profil presque vide (1 certification, 2 expériences, aucune identité ni compétence, 511 tokens, 3 min 12) ;
+  avec toutes les clés exigées, il rend un profil complet (identité, 2 formations, 1 certification, 2 expériences,
+  2 projets, 14 compétences, 2 langues, préférences ; 1 741 tokens, 8 min 42). Le worker exige donc toutes les clés
+  de tout schéma envoyé à Ollama (`require_all_keys`, prompt `profile-extract.v2`).
