@@ -1,0 +1,23 @@
+# PostgreSQL 17 + pgvector, accessible uniquement depuis la machine (127.0.0.1).
+# Les variables viennent de .env (voir .env.example).
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: acip-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ACIP_DB_NAME:-acip_dev}
+      POSTGRES_USER: ${ACIP_DB_USER:-acip}
+      POSTGRES_PASSWORD: ${ACIP_DB_PASSWORD:?Définis ACIP_DB_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:${ACIP_DB_PORT:-5433}:5432"
+    volumes:
+      - acip-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  acip-pgdata:

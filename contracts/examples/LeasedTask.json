@@ -1,0 +1,10 @@
+{
+  "id": "0b0f6a52-8a3e-4a39-9a51-3a3c2c3a9b10",
+  "type": "llm.ping",
+  "payload": { "role": "extraction" },
+  "priority": 0,
+  "attempt": 1,
+  "maxAttempts": 5,
+  "leaseToken": "6f1f4e1c-2d7b-4a8e-9a43-1c5d2b7e8f90",
+  "leaseExpiresAt": "2026-12-16T10:52:07Z"
+}

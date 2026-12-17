@@ -1,0 +1,99 @@
+"""Points d'entrée : acip-worker (boucle) et acip-bench (banc d'essai affiché dans le terminal)."""
+
+import argparse
+import logging
+import signal
+import sys
+import threading
+
+from .backend_client import BackendClient, BackendUnavailable
+from .config import REPO_ROOT, Settings
+from .contracts import ModelBenchmarkResult, ModelRoute
+from .llm import TaskContext
+from .ollama_client import OllamaClient
+from .pipelines import PIPELINES
+from .pipelines.benchmark import DEFAULT_EMBEDDING_CANDIDATES, run_benchmark
+from .resources import MemoryGuard, ObservedMemory
+from .worker import Worker
+
+# Mémoire réellement occupée par les modèles, mesurée sur cette machine (data/ est hors du dépôt).
+OBSERVED_MEMORY_FILE = REPO_ROOT / "data" / "model-memory.json"
+
+
+def _guard(ollama: OllamaClient, settings: Settings) -> MemoryGuard:
+    return MemoryGuard(ollama, settings.memory_margin_gb, observed=ObservedMemory(OBSERVED_MEMORY_FILE))
+
+
+# Routage par défaut si le backend est arrêté (identique à la migration V2 du backend).
+FALLBACK_ROUTES = [
+    ModelRoute(role="classification", model="llama3.2"),
+    *(
+        ModelRoute(role=role, model="qwen3.5", options={"think": False})
+        for role in (
+            "extraction",
+            "matching_explication",
+            "strategie_expert",
+            "redaction_cv",
+            "redaction_lettre",
+        )
+    ),
+    ModelRoute(role="relecture", model="qwen3.5", options={"think": False, "temperature": 0}),
+    ModelRoute(role="embeddings", model="embeddinggemma"),
+]
+
+
+def _logging() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
+
+
+def worker_main() -> None:
+    _logging()
+    settings = Settings()
+    if not settings.acip_worker_token.get_secret_value():
+        sys.exit("ACIP_WORKER_TOKEN manquant : lance scripts/setup.ps1 pour créer .env.")
+    ollama = OllamaClient(settings.ollama_url)
+    backend = BackendClient(settings.acip_backend_url, settings.acip_worker_token.get_secret_value())
+    worker = Worker(settings, backend, ollama, PIPELINES, _guard(ollama, settings))
+    stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    worker.run_forever(stop)
+
+
+def _print(result: ModelBenchmarkResult) -> None:
+    status = "OK " if result.passed else "KO "
+    tps = f"{result.output_tokens_per_second:6.1f} tok/s" if result.output_tokens_per_second else " " * 11
+    ptps = f"{result.prompt_tokens_per_second:7.1f} tok/s prompt" if result.prompt_tokens_per_second else ""
+    ttft = f"1er token {result.ttft_ms / 1000:5.1f} s" if result.ttft_ms else ""
+    print(
+        f"{status} {result.role:22} {result.model:24} {tps} {ttft:18} total {result.total_ms / 1000:6.1f} s "
+        f"{ptps}  {result.notes or ''}",
+        flush=True,
+    )
+
+
+def bench_main() -> None:
+    _logging()
+    parser = argparse.ArgumentParser(description="Banc d'essai des modèles Ollama sur cette machine.")
+    parser.add_argument("--roles", nargs="*", help="Rôles à mesurer (défaut : tous, embeddings compris)")
+    parser.add_argument("--embeddings", nargs="*", default=DEFAULT_EMBEDDING_CANDIDATES)
+    parser.add_argument("--post", action="store_true", help="Envoyer les mesures au backend")
+    args = parser.parse_args()
+
+    settings = Settings()
+    ollama = OllamaClient(settings.ollama_url)
+    backend = BackendClient(settings.acip_backend_url, settings.acip_worker_token.get_secret_value())
+    try:
+        routes = backend.model_routes()
+    except (BackendUnavailable, Exception) as exc:
+        print(f"Backend indisponible ({exc}) : routage par défaut utilisé.", flush=True)
+        routes = FALLBACK_ROUTES
+    ctx = TaskContext(
+        ollama=ollama,
+        guard=_guard(ollama, settings),
+        routes={r.role: r for r in routes},
+    )
+    results = run_benchmark(ctx, args.roles, args.embeddings, on_result=_print)
+    if args.post:
+        backend.report_benchmarks(results)
+        print(f"{len(results)} mesures envoyées au backend.")

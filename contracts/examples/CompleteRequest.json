@@ -1,0 +1,13 @@
+{
+  "leaseToken": "6f1f4e1c-2d7b-4a8e-9a43-1c5d2b7e8f90",
+  "result": { "answer": "READY" },
+  "run": {
+    "model": "qwen3.5",
+    "modelDigest": "56671c2ab938",
+    "promptVersion": "ping.v1",
+    "startedAt": "2026-12-16T10:42:07Z",
+    "durationMs": 5321,
+    "promptTokens": 41,
+    "outputTokens": 9
+  }
+}

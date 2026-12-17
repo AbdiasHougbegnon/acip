@@ -1,0 +1,100 @@
+"""Appels LLM à sortie structurée : schéma JSON imposé à Ollama, validation Pydantic, réessais bornés."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import BaseModel, ValidationError
+
+from .contracts import LeasedTask, ModelRoute, RunMetadata
+from .ollama_client import ChatResult, OllamaClient
+from .resources import MemoryGuard
+
+
+class PipelineError(RuntimeError):
+    """Échec d'une tâche. retryable=False envoie directement la tâche en file des échecs."""
+
+    def __init__(self, message: str, *, retryable: bool = True, run: RunMetadata | None = None) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.run = run
+
+
+@dataclass(frozen=True)
+class Outcome:
+    result: dict[str, Any]
+    run: RunMetadata
+
+
+@dataclass
+class TaskContext:
+    ollama: OllamaClient
+    guard: MemoryGuard
+    routes: dict[str, ModelRoute]
+    report_benchmarks: Any = None
+
+    def route(self, role: str) -> ModelRoute:
+        route = self.routes.get(role)
+        if route is None:
+            raise PipelineError(f"Aucun modèle configuré pour le rôle « {role} »", retryable=False)
+        return route
+
+
+def run_metadata(
+    started_at: datetime, chat: ChatResult | None, prompt_version: str, model: str
+) -> RunMetadata:
+    elapsed = int((datetime.now(UTC) - started_at).total_seconds() * 1000)
+    return RunMetadata(
+        model=model,
+        prompt_version=prompt_version,
+        started_at=started_at,
+        duration_ms=max(elapsed, 0),
+        prompt_tokens=chat.prompt_tokens if chat else None,
+        output_tokens=chat.output_tokens if chat else None,
+    )
+
+
+def split_options(route: ModelRoute) -> tuple[dict[str, Any], bool | None]:
+    """« think » est un paramètre de requête Ollama, pas une option du modèle."""
+    options = {k: v for k, v in route.options.items() if k != "think"}
+    think = route.options.get("think")
+    return options, think if isinstance(think, bool) else None
+
+
+def generate_structured[T: BaseModel](
+    ctx: TaskContext,
+    route: ModelRoute,
+    messages: list[dict[str, str]],
+    output: type[T],
+    *,
+    max_attempts: int = 3,
+    extra_options: dict[str, Any] | None = None,
+) -> tuple[T, ChatResult]:
+    ctx.guard.check(route.model)
+    options, think = split_options(route)
+    if extra_options:
+        options = {**options, **extra_options}
+    schema = output.model_json_schema()
+    conversation = list(messages)
+    last_error = ""
+    for _ in range(max_attempts):
+        chat = ctx.ollama.chat(route.model, conversation, schema=schema, options=options, think=think)
+        ctx.guard.note_loaded()
+        try:
+            return output.model_validate_json(chat.content), chat
+        except ValidationError as exc:
+            last_error = exc.errors()[0].get("msg", str(exc)) if exc.errors() else str(exc)
+            conversation = [
+                *conversation,
+                {"role": "assistant", "content": chat.content},
+                {
+                    "role": "user",
+                    "content": f"Ta réponse ne respecte pas le schéma JSON ({last_error}). "
+                    "Réponds uniquement avec un JSON valide.",
+                },
+            ]
+    raise PipelineError(f"Sortie invalide après {max_attempts} essais : {last_error}", retryable=True)
+
+
+def task_payload(task: LeasedTask) -> dict[str, Any]:
+    return task.payload or {}

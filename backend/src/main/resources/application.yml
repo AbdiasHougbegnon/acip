@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: acip-backend
+  config:
+    # .env à la racine du dépôt (lancement depuis backend/). Les variables d'environnement restent prioritaires.
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:${ACIP_DB_PORT:5433}/${ACIP_DB_NAME:acip_dev}
+    username: ${ACIP_DB_USER:acip}
+    password: ${ACIP_DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  address: 127.0.0.1
+  port: ${ACIP_BACKEND_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+acip:
+  internal:
+    # Jeton partagé avec le worker IA. Vide = API interne fermée.
+    token: ${ACIP_WORKER_TOKEN:}
+  ai-tasks:
+    lease-duration: 10m
+    max-attempts: 5
+    reaper-interval-ms: 30000

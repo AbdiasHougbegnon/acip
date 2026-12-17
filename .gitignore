@@ -1,0 +1,28 @@
+# Données personnelles et secrets : ne jamais publier
+.env
+data/
+*.local.*
+
+# Java / Maven
+backend/target/
+*.class
+
+# Python
+ai-engine/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node (frontend, à partir de I3)
+node_modules/
+frontend/dist/
+
+# IDE et système
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
