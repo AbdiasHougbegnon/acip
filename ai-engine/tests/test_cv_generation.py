@@ -6,6 +6,7 @@ from conftest import BACKEND, OLLAMA, chat_stream, leased_task
 from test_match import ANALYSIS, PROFILE
 from test_worker import body, make_worker
 
+from acip_ai.crews.cover_letter import LetterText, assemble_letter
 from acip_ai.crews.cv_generation import CvText, TargetPlan, assemble
 
 FULL_PROFILE = {
@@ -103,12 +104,16 @@ def test_pipeline_plans_then_writes_without_sending_identity(mock, settings, bac
     )
     mock.post(f"{BACKEND}/internal/ai-tasks/lease").respond(200, json=task)
     chat = mock.post(f"{OLLAMA}/api/chat")
-    chat.side_effect = [chat_stream(json.dumps(PLAN)), chat_stream(json.dumps(TEXT))]
+    chat.side_effect = [
+        chat_stream(json.dumps(PLAN)),
+        chat_stream(json.dumps(TEXT)),
+        chat_stream(json.dumps(LETTER)),
+    ]
     complete = mock.post(f"{BACKEND}/internal/ai-tasks/{task['id']}/complete").respond(204)
 
     make_worker(settings, backend, ollama).run_once()
 
-    assert chat.call_count == 2, "un appel pour le plan, un pour la rédaction"
+    assert chat.call_count == 3, "plan, rédaction du CV, puis lettre"
     prompts = [
         json.dumps(json.loads(call.request.content)["messages"], ensure_ascii=False) for call in chat.calls
     ]
@@ -120,7 +125,33 @@ def test_pipeline_plans_then_writes_without_sending_identity(mock, settings, bac
     result = body(complete)["result"]
     assert result["cv"]["header"]["email"] == "alex@example.org"
     assert result["plan"]["headline"] == "Développeur Java en alternance"
-    assert body(complete)["run"]["promptVersion"] == "cv-generate.v3"
+    assert body(complete)["run"]["promptVersion"] == "cv-generate.v4"
+    letter = result["cv"]["letter"]
+    assert letter["salutation"] == "Madame, Monsieur," and letter["signature"] == "Alex Démo"
+    assert letter["header"]["email"] == "alex@example.org", "coordonnées insérées par le code"
+    assert "—" not in letter["body"], "aucun tiret long"
+    assert "API REST" in prompts[2], "la lettre part du CV et de l'offre"
+
+
+LETTER = {
+    "paragraphs": [
+        "Je souhaite rejoindre Exemple SA comme Développeur Java en alternance — un poste au cœur de vos API.",
+        "Chez mon employeur précédent, j'ai développé des API REST en Java et Spring Boot.",
+        "Je vous apporterai ma rigueur et mon goût des tests automatisés.",
+    ]
+}
+
+
+def test_letter_is_built_by_code_and_checked() -> None:
+    cv = assemble(FULL_PROFILE, ANALYSIS, TargetPlan.model_validate(PLAN), CvText.model_validate(TEXT))
+    text = LetterText.model_validate(
+        {"paragraphs": ["Ma candidature, parfaitement adaptée, pour ce poste.", "Titulaire d'un Bac+8."]}
+    )
+    letter = assemble_letter(FULL_PROFILE, {**ANALYSIS, "company": "Exemple SA"}, cv, text)
+    messages = [(c["level"], c["message"]) for c in letter["checks"]]
+    assert ("ATTENTION", "La lettre ne cite pas l'entreprise visée (Exemple SA).") in messages
+    assert any(level == "BLOQUANT" and "Bac+8" in m for level, m in messages), "diplôme inventé bloquant"
+    assert any("parfaitement" in m for _, m in messages)
 
 
 def test_target_company_and_superlatives_are_checked_and_diplomas_are_not_skills() -> None:
@@ -156,3 +187,25 @@ def test_agent_text_never_keeps_long_dashes() -> None:
     assert "—" not in rendered and "–" not in rendered
     assert cv["title"] == "Administrateur systèmes, alternance"
     assert cv["summary"] == "Sécurité, réseaux-systèmes."
+
+
+def test_missing_technical_terms_are_added_to_skills_and_flagged() -> None:
+    from acip_ai.crews.cv_generation import ensure_skills
+
+    cv = assemble(FULL_PROFILE, ANALYSIS, TargetPlan.model_validate(PLAN), CvText.model_validate(TEXT))
+    report = {"correctable": [{"section": "skills", "terms": ["DNS", "DHCP", "Java", "Bac+5"]}]}
+    ensure_skills(cv, report)
+    group = next(g for g in cv["skills"] if g["category"] == "Compétences techniques")
+    assert group["items"] == ["DNS", "DHCP"], "Java déjà présent, Bac+5 n'est pas une compétence"
+    assert {"DNS", "DHCP"} <= {a["text"] for a in cv["added"]}
+
+
+def test_title_follows_the_offer_title_when_they_share_no_word() -> None:
+    from acip_ai.crews.cv_generation import aligned_title
+
+    assert aligned_title("Ingénieur SI, cybersécurité et IA", "Administrateur Systèmes (H/F)") == (
+        "Administrateur Systèmes en alternance"
+    )
+    assert aligned_title("Administrateur systèmes et réseaux", "Alternance Administrateur Systèmes") == (
+        "Administrateur systèmes et réseaux"
+    ), "titre déjà aligné : gardé"

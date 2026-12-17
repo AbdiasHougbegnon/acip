@@ -5,7 +5,7 @@ from collections.abc import Callable
 from ..contracts import LeasedTask
 from ..crews import cv_generation, job_intelligence
 from ..llm import Outcome, TaskContext
-from . import benchmark, match, ping, profile_extract
+from . import ats, benchmark, match, ping, profile_extract
 
 Pipeline = Callable[[LeasedTask, TaskContext], Outcome]
 
@@ -16,4 +16,6 @@ PIPELINES: dict[str, Pipeline] = {
     job_intelligence.TASK_TYPE: job_intelligence.run,
     match.TASK_TYPE: match.run,
     cv_generation.TASK_TYPE: cv_generation.run,
+    cv_generation.OPTIMIZE_TASK_TYPE: cv_generation.run_optimize,
+    ats.TASK_TYPE: ats.run,
 }

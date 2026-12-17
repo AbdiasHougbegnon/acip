@@ -183,7 +183,7 @@
               <div class="tabs">
                 @for (v of cvs(); track v.id) {
                   <button type="button" [class.on]="cvSelected()?.id === v.id" (click)="cvSelected.set(v)">
-                    v{{ v.version }} · {{ v.status === 'GENERATING' ? 'en cours…' : v.status === 'READY' ? 'prêt' : v.status === 'BLOCKED' ? 'bloqué' : 'échec' }}
+                    v{{ v.version }} · {{ cvStatusLabel(v) }}
                   </button>
                 }
               </div>
@@ -191,6 +191,8 @@
             @if (cvSelected(); as cv) {
               @switch (cv.status) {
                 @case ('GENERATING') { <p class="status pending">Les agents rédigent le CV sur ton PC… La page se met à jour seule.</p> }
+                @case ('EVALUATING') { <p class="status pending">Tests ATS du cycle {{ cv.cycle }} sur le PDF et le DOCX rendus…</p> }
+                @case ('OPTIMIZING') { <p class="status pending">L'optimiseur corrige ce qui a échoué (cycle {{ cv.cycle + 1 }} sur 3 au plus)…</p> }
                 @case ('FAILED') { <p class="status failed">{{ cv.error }}</p> }
               }
               @if (cv.cv; as c) {
@@ -213,6 +215,48 @@
                   <a [href]="cvFile('pdf', cvPhoto())">Télécharger le PDF</a>
                   <a [href]="cvFile('docx', cvPhoto())">Télécharger le DOCX</a>
                 </div>
+                @if (c.letter; as l) {
+                  <h3>Lettre de motivation <span class="small muted">{{ l.words }} mots</span></h3>
+                  @for (k of l.checks; track $index) {
+                    <p class="small status" [class.failed]="k.level === 'BLOQUANT'" [class.pending]="k.level !== 'BLOQUANT'">{{ k.message }}</p>
+                  }
+                  <div class="letter">
+                    <p><b>Objet : {{ l.subject }}</b></p>
+                    <p>{{ l.salutation }}</p>
+                    @for (para of l.paragraphs; track $index) { <p>{{ para }}</p> }
+                    <p>{{ l.closing }}</p>
+                  </div>
+                  <div class="row-actions cv-actions">
+                    <a [href]="letterFile('pdf')">Télécharger la lettre (PDF)</a>
+                    <a [href]="letterFile('docx')">Télécharger la lettre (DOCX)</a>
+                  </div>
+                }
+                @if (cv.report; as rep) {
+                  <h3>Tests ATS : {{ rep.passed }}/{{ rep.applicable }} réussis
+                    <span class="small muted">score moyen {{ rep.score }} · meilleur cycle {{ cv.bestCycle ?? cv.cycle }} sur {{ cv.cycle + 1 }}</span></h3>
+                  <table class="grid-table">
+                    <thead><tr><th>Test</th><th>Score</th><th>Verdict</th><th>Détail</th></tr></thead>
+                    <tbody>
+                      @for (t of rep.tests; track t.id) {
+                        <tr>
+                          <td><b>{{ t.id }}</b> {{ t.name }}</td>
+                          <td>{{ t.applicable ? t.score + ' / ' + t.threshold : '—' }}</td>
+                          <td>
+                            @if (!t.applicable) { <span class="lvl lvl-INCONNU">en attente</span> }
+                            @else if (t.passed) { <span class="lvl lvl-EXACT">réussi</span> }
+                            @else { <span class="lvl lvl-ABSENT">échoué</span> }
+                          </td>
+                          <td class="small">{{ t.details }}
+                            @for (f of t.failures; track $index) {
+                              <div [class.muted]="!f.correctable">{{ f.correctable ? 'À corriger' : 'Non corrigeable' }} : {{ f.reason }}@if (f.terms.length) { ({{ f.terms.join(', ') }})}</div>
+                            }
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                  <p class="small muted">{{ rep.disclaimer }}</p>
+                }
                 @if (cvPreview(); as url) { <iframe class="cv-preview" title="Aperçu du CV" [src]="url"></iframe> }
               }
             }

@@ -12,7 +12,7 @@ import tools.jackson.databind.JsonNode;
 public final class CvLines {
 
 	public enum Kind {
-		NAME, TITLE, CONTACT, SECTION, ITEM_TITLE, ITEM_META, BULLET, TEXT
+		NAME, TITLE, CONTACT, SECTION, ITEM_TITLE, ITEM_META, BULLET, TEXT, PARAGRAPH
 	}
 
 	public record Line(Kind kind, String text) {
@@ -97,7 +97,7 @@ public final class CvLines {
 	 * Aucun tiret long ni demi-cadratin dans le CV (choix de l'utilisateur, 17/12/2026), quelle que soit l'origine du
 	 * texte : profil, agents ou gabarit. Entre deux mots il devient une virgule, ailleurs un trait d'union.
 	 */
-	static String withoutLongDashes(String text) {
+	public static String withoutLongDashes(String text) {
 		return text.replaceAll("\\s*[\u2014\u2013]\\s+", ", ").replaceAll("[\u2014\u2013]", "-");
 	}
 

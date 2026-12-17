@@ -5,6 +5,7 @@ import java.io.IOException;
 
 import dev.acip.cv.render.CvDocxRenderer;
 import dev.acip.cv.render.CvPdfRenderer;
+import dev.acip.cv.render.LetterLines;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -83,6 +84,61 @@ class CvRenderTests {
 		byte[] pdf = new CvPdfRenderer().render(cv(), dev.acip.profile.UploadReaderTests.png(300, 380), "CV");
 		try (PDDocument doc = Loader.loadPDF(pdf)) {
 			assertThat(new PDFTextStripper().getText(doc)).contains("Alex Démo", "Administrateur systèmes");
+		}
+	}
+
+	@Test
+	void aLongCvIsFittedOnOnePageByRemovingTheLeastUsefulItemsOnly() throws IOException {
+		var cv = (tools.jackson.databind.node.ObjectNode) cv();
+		var experiences = cv.withArray("experiences");
+		var projects = cv.withArray("projects");
+		var education = cv.withArray("education");
+		for (int i = 0; i < 4; i++) {
+			var exp = experiences.addObject().put("id", "x" + i).put("company", "Entreprise " + i).put("title", "Poste " + i);
+			for (int b = 0; b < 5; b++) {
+				exp.withArray("bullets").add("Réalisation détaillée numéro " + b + " avec suffisamment de texte pour occuper une ligne entière du document.");
+			}
+			projects.addObject().put("id", "p" + i).put("name", "Projet " + i).withArray("bullets").add("Description du projet " + i);
+			education.addObject().put("degree", "Diplôme " + i).put("school", "École " + i);
+		}
+		var renderer = new CvPdfRenderer();
+		var fitted = new dev.acip.cv.render.CvFit(renderer).fit(cv, null);
+		try (PDDocument doc = Loader.loadPDF(renderer.render(fitted, null, "CV"))) {
+			assertThat(doc.getNumberOfPages()).isEqualTo(1);
+		}
+		assertThat(fitted.path("fitted").size()).as("chaque retrait est noté").isPositive();
+		assertThat(fitted.path("experiences").size()).as("aucune expérience n'est retirée").isEqualTo(5);
+		fitted.path("experiences").forEach(e -> assertThat(e.path("bullets").size()).isGreaterThanOrEqualTo(2));
+		assertThat(fitted.path("header").path("lastName").asString()).isEqualTo("Démo");
+	}
+	static final String LETTER = """
+			{"header":{"firstName":"Alex","lastName":"Démo","email":"alex@example.org","phone":"06 00 00 00 00",
+			  "address":"1 rue de l'Exemple","city":"Paris","postalCode":"75011"},
+			 "recipient":{"company":"Exemple SA","location":"Paris"},"date":"2026-12-18",
+			 "subject":"Candidature en alternance : Administrateur systèmes","salutation":"Madame, Monsieur,",
+			 "paragraphs":["Je souhaite rejoindre Exemple SA — votre équipe infrastructure.","J'administre des serveurs Linux."],
+			 "closing":"Je vous prie d'agréer, Madame, Monsieur, l'expression de mes salutations distinguées.",
+			 "signature":"Alex Démo"}""";
+
+	@Test
+	void letterRendersInPdfAndDocxWithoutLongDashes() throws IOException {
+		var lines = LetterLines.of(this.json.readTree(LETTER));
+		byte[] pdf = new CvPdfRenderer().render(lines, null, "Lettre de motivation Alex Démo");
+		String text;
+		try (PDDocument doc = Loader.loadPDF(pdf)) {
+			assertThat(doc.getNumberOfPages()).isEqualTo(1);
+			text = new PDFTextStripper().getText(doc);
+		}
+		assertThat(text).contains("Alex Démo", "Exemple SA", "Paris, le 18 décembre 2026",
+				"Objet : Candidature en alternance : Administrateur systèmes", "Madame, Monsieur,",
+				"Exemple SA, votre équipe infrastructure", "salutations distinguées");
+		assertThat(text.indexOf("Objet")).isLessThan(text.indexOf("Madame, Monsieur,"));
+		assertThat(text).doesNotContain("—").doesNotContain("–");
+		byte[] docx = new CvDocxRenderer().render(lines, null, false, "Lettre");
+		try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(docx));
+				XWPFWordExtractor extractor = new XWPFWordExtractor(doc)) {
+			assertThat(extractor.getText()).contains("Objet : Candidature", "J'administre des serveurs Linux.");
+			assertThat(doc.getTables()).isEmpty();
 		}
 	}
 }

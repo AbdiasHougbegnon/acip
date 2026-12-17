@@ -144,3 +144,19 @@ def test_memory_guard_prefers_the_measured_footprint_and_persists_it(mock, ollam
         "qwen3.5"
     )  # 4,6 Go mesurés + 1,5 Go de marge <= 6,5 Go libres (6 Go sur disque n'auraient pas suffi)
     assert "qwen3.5:latest" in store.read_text(encoding="utf-8")
+
+
+def test_remote_ollama_guard_uses_the_declared_capacity_not_this_pc(mock, ollama) -> None:
+    from acip_ai.cli import _guard
+    from acip_ai.config import Settings
+
+    remote = Settings(ollama_url=OLLAMA, ollama_remote_memory_gb=24, memory_margin_gb=1, _env_file=None)
+    _guard(ollama, remote).check(
+        "qwen3.5"
+    )  # 6 Go demandés, 24 Go déclarés : accepté quelle que soit la RAM du PC
+    small = Settings(ollama_url=OLLAMA, ollama_remote_memory_gb=4, memory_margin_gb=1, _env_file=None)
+    try:
+        _guard(ollama, small).check("qwen3.5")
+        raise AssertionError("4 Go déclarés ne suffisent pas pour 6 Go")
+    except InsufficientMemory:
+        pass

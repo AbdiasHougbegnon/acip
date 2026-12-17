@@ -21,7 +21,21 @@ OBSERVED_MEMORY_FILE = REPO_ROOT / "data" / "model-memory.json"
 
 
 def _guard(ollama: OllamaClient, settings: Settings) -> MemoryGuard:
-    return MemoryGuard(ollama, settings.memory_margin_gb, observed=ObservedMemory(OBSERVED_MEMORY_FILE))
+    observed = ObservedMemory(OBSERVED_MEMORY_FILE)
+    if settings.ollama_remote_memory_gb:
+        return MemoryGuard(
+            ollama,
+            settings.memory_margin_gb,
+            available_bytes=remote_available(ollama, settings),
+            observed=ObservedMemory(OBSERVED_MEMORY_FILE.with_name("model-memory-remote.json")),
+        )
+    return MemoryGuard(ollama, settings.memory_margin_gb, observed=observed)
+
+
+def remote_available(ollama: OllamaClient, settings: Settings):
+    """Mémoire libre sur la machine d'Ollama distant : sa capacité déclarée moins les modèles qu'elle a chargés."""
+    capacity = int((settings.ollama_remote_memory_gb or 0) * 1024**3)
+    return lambda: max(0, capacity - sum(m.size_bytes for m in ollama.loaded()))
 
 
 # Routage par défaut si le backend est arrêté (identique à la migration V2 du backend).

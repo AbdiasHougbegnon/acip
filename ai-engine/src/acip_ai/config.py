@@ -21,3 +21,7 @@ class Settings(BaseSettings):
     inventory_interval_s: float = 600.0
     ollama_retry_max_s: float = 300.0
     memory_margin_gb: float = 1.5
+    # Ollama distant (VM joignable par un tunnel SSH) : mémoire dont il dispose là-bas, en Go. Quand elle est
+    # renseignée, le garde-fou ne mesure plus la RAM de ce PC (sans rapport avec la VM) mais cette capacité, moins
+    # les modèles déjà chargés sur la VM.
+    ollama_remote_memory_gb: float | None = None

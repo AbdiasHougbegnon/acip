@@ -95,7 +95,26 @@ export type OfferDetail = {
   match: Match | null
 }
 
-export type CvStatus = 'GENERATING' | 'READY' | 'BLOCKED' | 'FAILED'
+export type CvStatus = 'GENERATING' | 'EVALUATING' | 'OPTIMIZING' | 'READY' | 'BLOCKED' | 'FAILED'
+export type AtsFailure = { reason: string; correctable: boolean; hint: string; section: string | null; terms: string[] }
+export type AtsTest = {
+  id: string
+  name: string
+  score: number
+  threshold: number
+  passed: boolean
+  applicable: boolean
+  details: string
+  failures: AtsFailure[]
+}
+export type AtsReport = {
+  tests: AtsTest[]
+  passed: number
+  applicable: number
+  score: number | null
+  correctable: AtsFailure[]
+  disclaimer: string
+}
 export type CvCheck = { level: 'BLOQUANT' | 'ATTENTION'; where: string; message: string }
 export type CvAdded = { kind: 'COMPETENCE' | 'MISSION'; text: string; where: string; terms?: string[] }
 export type CvContent = {
@@ -104,6 +123,15 @@ export type CvContent = {
   added: CvAdded[]
   checks: CvCheck[]
   keywords: { covered: string[]; missing: string[] }
+  letter?: CoverLetter
+}
+export type CoverLetter = {
+  subject: string
+  salutation: string
+  paragraphs: string[]
+  closing: string
+  words: number
+  checks: CvCheck[]
 }
 export type CvVersion = {
   id: string
@@ -111,6 +139,12 @@ export type CvVersion = {
   version: number
   status: CvStatus
   profileVersion: number
+  cycle: number
+  bestCycle: number | null
+  report: AtsReport | null
+  atsPassed: number | null
+  atsApplicable: number | null
+  atsScore: number | null
   cv: CvContent | null
   error: string | null
   createdAt: string
@@ -157,6 +191,10 @@ export class OffersApi {
 
   cvFile(cvId: string, format: 'pdf' | 'docx', photo: boolean, download = true): string {
     return `/api/v1/cv/${cvId}/${format}?photo=${photo}${format === 'pdf' ? `&download=${download}` : ''}`
+  }
+
+  letterFile(cvId: string, format: 'pdf' | 'docx'): string {
+    return `/api/v1/cv/${cvId}/letter/${format}${format === 'pdf' ? '?download=true' : ''}`
   }
 
   delete(id: string): Promise<void> {

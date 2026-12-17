@@ -24,11 +24,12 @@ from ..contracts import LeasedTask
 from ..facts import _level, profile_evidence
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
 from ..text import _fold, _unique, without_long_dashes
+from . import cover_letter
 from .job_intelligence import GENERIC_TERMS, _sum
 from .ollama_llm import OllamaCrewLLM
 
 TASK_TYPE = "cv.generate"
-PROMPT_VERSION = "cv-generate.v3"
+PROMPT_VERSION = "cv-generate.v4"
 PLAN_ROLE = "strategie_expert"
 WRITE_ROLE = "redaction_cv"
 
@@ -175,7 +176,10 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
         raise PipelineError("Les Crews n'ont pas rendu de plan ou de CV structuré", retryable=True)
 
     cv = assemble(profile, analysis, plan, text)
-    calls = plan_llm.calls + write_llm.calls
+    # Crew 4 : la lettre est écrite à partir du CV assemblé, pour rester cohérente avec lui.
+    letter_text, letter_calls, _ = cover_letter.write(ctx, offer_text, cv)
+    cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, letter_text)
+    calls = plan_llm.calls + write_llm.calls + letter_calls
     return Outcome(
         result={"cv": cv, "plan": plan.model_dump(mode="json", by_alias=True)},
         run=run_metadata(started, _sum(calls), PROMPT_VERSION, write_route.model),
@@ -274,7 +278,7 @@ def assemble(
                 "portfolio",
             )
         },
-        "title": text.title.strip() or plan.headline,
+        "title": aligned_title(text.title.strip() or plan.headline, analysis.get("title")),
         "summary": text.summary.strip(),
         "alternance": {
             "rhythm": prefs.get("rhythm"),
@@ -323,6 +327,27 @@ def assemble(
         "missing": [k for k in keywords if _fold(k) not in full_text],
     }
     return cv
+
+
+_TITLE_NOISE = re.compile(
+    r"\(?\b(?:h\s*/\s*f|f\s*/\s*h|m\s*/\s*f|f\s*/\s*m|h/f/x)\b\)?|\bcdi\b|\bcdd\b", re.IGNORECASE
+)
+
+
+def aligned_title(title: str, offer_title: str | None) -> str:
+    """Les ATS comparent le titre du CV à l'intitulé du poste : sans mot commun, on reprend l'intitulé de l'offre."""
+    if not offer_title:
+        return title
+    clean = re.sub(r"\s{2,}", " ", _TITLE_NOISE.sub("", without_long_dashes(offer_title))).strip(" -,:|")
+    words = [w for w in re.findall(r"\w+", clean.lower()) if len(w) > 3 and w not in ("alternance", "stage")]
+    if not words:
+        return title
+    have = sum(1 for w in words if _fold(w) in _fold(title))
+    if have * 2 >= len(words):
+        return title
+    if "alternance" not in clean.lower():
+        clean += " en alternance"
+    return clean[:1].upper() + clean[1:]
 
 
 # Mots qui affaiblissent un CV au lieu de le renforcer : le recruteur attend des faits.
@@ -478,3 +503,295 @@ def _match_brief(match: dict[str, Any]) -> str:
         },
         ensure_ascii=False,
     )
+
+
+# --- Crew 6 « Continuous Optimization » : réécriture ciblée après les tests ATS (tâche cv.optimize) ---
+
+OPTIMIZE_TASK_TYPE = "cv.optimize"
+OPTIMIZE_PROMPT_VERSION = "cv-optimize.v4"
+
+OPTIMIZE_DESCRIPTION = """Améliore ce CV pour qu'il réussisse les tests ATS qui ont échoué.
+
+<offre>
+{offer}
+</offre>
+
+<parcours>
+{profile}
+</parcours>
+
+<cv_actuel>
+{cv}
+</cv_actuel>
+
+<echecs>
+{failures}
+</echecs>
+
+Règles :
+- Corrige UNIQUEMENT ce que les échecs signalent ; recopie tel quel tout le reste (mêmes ids d'expériences).
+- Intègre les mots-clés manquants avec leurs termes exacts, là où ils décrivent une réalisation plausible du parcours.
+- Échec « Compétences techniques » : CHAQUE terme listé doit apparaître à la fois dans un groupe de compétences ET
+  mot pour mot dans au moins une réalisation d'expérience (par exemple « Administration DNS et DHCP… »).
+- Échec « Missions de l'offre » : reformule des réalisations existantes pour qu'elles répondent à ces missions,
+  avec leur vocabulaire.
+- Le candidat est polyvalent : tu peux ajouter une compétence ou une mission demandée par l'offre (elle lui sera
+  soumise pour confirmation), mais jamais une entreprise, une date, une école, un diplôme ou une certification.
+- Si le CV est trop long : 3 réalisations au plus par expérience, phrases courtes, accroche de 3 lignes.
+- Dans l'accroche, cite l'entreprise qui recrute. Pas de superlatifs, jamais de tiret long (—) ni de demi-cadratin (–)."""
+
+
+def run_optimize(task: LeasedTask, ctx: TaskContext) -> Outcome:
+    started = datetime.now(UTC)
+    profile, analysis = task.payload.get("profile"), task.payload.get("analysis")
+    cv, report = task.payload.get("cv"), task.payload.get("report") or {}
+    plan = TargetPlan.model_validate(task.payload.get("plan") or {"headline": "", "angle": ""})
+    if not all(isinstance(x, dict) for x in (profile, analysis, cv)):
+        raise PipelineError("Profil, analyse ou CV manquant", retryable=False)
+    cv_failures = [f for f in report.get("correctable") or [] if f.get("section") != "letter"]
+    if not cv_failures:
+        # Seule la lettre échoue (T9) : on garde le CV et on réécrit la lettre.
+        return _rewrite_letter(started, ctx, profile, analysis, dict(cv), report, [])
+    route = ctx.route(WRITE_ROLE)
+    llm = OllamaCrewLLM.for_route(ctx, route, num_ctx=16_384, num_predict=3072)
+    optimizer = Agent(
+        role="Stratège d'optimisation de CV et analyste des échecs ATS",
+        goal="Faire réussir les tests ATS au CV en corrigeant seulement ce qui échoue, sans inventer de fait verrouillé.",
+        backstory="Tu combines l'analyse des échecs ATS, l'optimisation de CV et le contrôle qualité.",
+        llm=llm,
+        allow_delegation=False,
+        max_iter=2,
+        verbose=False,
+    )
+    current = {
+        "title": cv.get("title"),
+        "summary": cv.get("summary"),
+        "experiences": [
+            {"id": e["id"], "title": e.get("title"), "bullets": e.get("bullets")}
+            for e in cv.get("experiences") or []
+        ],
+        "projects": [{"id": p["id"], "bullets": p.get("bullets")} for p in cv.get("projects") or []],
+        "skillGroups": cv.get("skills"),
+    }
+    failures = [{k: f.get(k) for k in ("reason", "hint", "terms")} for f in cv_failures]
+    task_ = Task(
+        description=OPTIMIZE_DESCRIPTION.replace("{offer}", _offer_brief(analysis))
+        .replace("{profile}", _profile_brief(profile))
+        .replace("{cv}", json.dumps(current, ensure_ascii=False))
+        .replace("{failures}", json.dumps(failures, ensure_ascii=False)),
+        expected_output="Le contenu complet du CV corrigé au format JSON demandé.",
+        agent=optimizer,
+        output_pydantic=CvText,
+    )
+    Crew(agents=[optimizer], tasks=[task_], process=Process.sequential, verbose=False).kickoff()
+    text = task_.output.pydantic if task_.output else None
+    if not isinstance(text, CvText):
+        raise PipelineError("L'optimiseur n'a pas rendu de CV structuré", retryable=True)
+    new_cv = assemble(profile, analysis, plan, text)
+    llm_calls = list(llm.calls)
+    needs = bullet_needs(new_cv, analysis, report)
+    if needs:
+        llm_calls += complete_bullets(ctx, route, new_cv, needs)
+    ensure_skills(new_cv, report)
+    if any(f.get("section") == "length" for f in report.get("correctable") or []):
+        shorten(new_cv)
+    letter = cv.get("letter")
+    if letter is None or cover_letter.letter_fixes(report):
+        return _rewrite_letter(started, ctx, profile, analysis, new_cv, report, llm_calls)
+    new_cv["letter"] = letter
+    return Outcome(
+        result={"cv": new_cv},
+        run=run_metadata(started, _sum(llm_calls), OPTIMIZE_PROMPT_VERSION, route.model),
+    )
+
+
+def _rewrite_letter(
+    started: datetime,
+    ctx: TaskContext,
+    profile: dict[str, Any],
+    analysis: dict[str, Any],
+    cv: dict[str, Any],
+    report: dict[str, Any],
+    calls: list[Any],
+) -> Outcome:
+    """Crew 6, volet lettre : réécrit la lettre à partir du CV courant et des échecs de T9."""
+    text, letter_calls, model = cover_letter.write(
+        ctx, _offer_brief(analysis), cv, cover_letter.letter_fixes(report)
+    )
+    cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, text)
+    return Outcome(
+        result={"cv": cv},
+        run=run_metadata(started, _sum(list(calls) + letter_calls), OPTIMIZE_PROMPT_VERSION, model),
+    )
+
+
+class BulletFix(Draft):
+    need: str = Field(description="Identifiant du besoin traité, par exemple b1")
+    experience_id: str
+    bullet: str = Field(description="Une réalisation : une phrase, verbe d'action, 200 caractères au plus")
+
+
+class BulletFixes(Draft):
+    bullets: list[BulletFix]
+
+
+BULLETS_DESCRIPTION = """Complète le CV : pour CHAQUE besoin ci-dessous, écris UNE réalisation pour l'expérience la plus
+plausible du candidat (choisis-la par son id).
+
+<experiences>
+{experiences}
+</experiences>
+
+<besoins>
+{needs}
+</besoins>
+
+Règles :
+- Une phrase par besoin, commençant par un verbe d'action, 200 caractères au plus.
+- Besoin de type « termes » : la phrase contient MOT POUR MOT chacun des termes listés.
+- Besoin de type « mission » : la phrase décrit ce que le candidat a fait qui répond à cette mission, avec ses mots.
+- Le candidat est polyvalent : ces réalisations lui seront soumises pour confirmation.
+- Ne cite aucune entreprise, date, école, diplôme ou certification. Pas de superlatifs, jamais de tiret long."""
+
+
+def bullet_needs(
+    cv: dict[str, Any], analysis: dict[str, Any], report: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Ce qui manque encore aux réalisations après réécriture : termes techniques (T4) et missions (T5)."""
+    from ..pipelines.ats import requirement_groups
+
+    if not cv.get("experiences"):
+        return []
+    sections = {f.get("section") for f in report.get("correctable") or []}
+    bullets = _fold(" ".join(b for e in cv["experiences"] for b in e["bullets"]))
+    needs: list[dict[str, Any]] = []
+    if "skills" in sections:
+        keywords = analysis.get("keywords") or []
+        for r in analysis.get("requirements") or []:
+            if r.get("category") != "TECHNIQUE":
+                continue
+            terms = [g[0] for g in requirement_groups(r, keywords) if not any(_fold(t) in bullets for t in g)]
+            if terms:
+                needs.append({"id": f"b{len(needs) + 1}", "type": "termes", "terms": terms})
+    for f in report.get("correctable") or []:
+        if f.get("section") == "experiences" and "Missions" in (f.get("reason") or ""):
+            for mission in (f.get("terms") or [])[:4]:
+                needs.append({"id": f"b{len(needs) + 1}", "type": "mission", "mission": mission})
+    return needs[:8]
+
+
+def complete_bullets(
+    ctx: TaskContext, route: Any, cv: dict[str, Any], needs: list[dict[str, Any]]
+) -> list[Any]:
+    """Un appel ciblé (court, donc fiable même pour un petit modèle) qui ajoute une réalisation par besoin.
+
+    Chaque réalisation ajoutée est signalée « ajoutée au CV ». Si le modèle oublie des termes, une phrase factuelle
+    les reprend, pour que le CV reste aligné sur l'offre ; elle est signalée de la même façon.
+    """
+    llm = OllamaCrewLLM.for_route(ctx, route, num_ctx=8_192, num_predict=1024)
+    agent = Agent(
+        role="Rédacteur de réalisations de CV",
+        goal="Écrire des réalisations précises qui reprennent le vocabulaire exact de l'offre.",
+        backstory="Tu transformes un besoin du recruteur en une ligne de CV concrète et crédible.",
+        llm=llm,
+        allow_delegation=False,
+        max_iter=2,
+        verbose=False,
+    )
+    experiences = [
+        {"id": e["id"], "intitule": e["title"], "realisations": e["bullets"]} for e in cv["experiences"]
+    ]
+    task = Task(
+        description=BULLETS_DESCRIPTION.replace(
+            "{experiences}", json.dumps(experiences, ensure_ascii=False)
+        ).replace("{needs}", json.dumps(needs, ensure_ascii=False)),
+        expected_output="Les réalisations au format JSON demandé.",
+        agent=agent,
+        output_pydantic=BulletFixes,
+    )
+    try:
+        Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=False).kickoff()
+        fixes = (
+            task.output.pydantic.bullets
+            if task.output and isinstance(task.output.pydantic, BulletFixes)
+            else []
+        )
+    except PipelineError:
+        raise
+    except Exception:
+        fixes = []
+    by_id = {e["id"]: e for e in cv["experiences"]}
+    by_need = {n["id"]: n for n in needs}
+    done: set[str] = set()
+    for fix in fixes:
+        need = by_need.get(fix.need)
+        target = by_id.get(fix.experience_id) or cv["experiences"][0]
+        bullet = _clean_bullets([without_long_dashes(fix.bullet)], 1)
+        if not need or not bullet or need["id"] in done:
+            continue
+        if need["type"] == "termes" and not all(_fold(t) in _fold(bullet[0]) for t in need["terms"]):
+            continue
+        _insert_bullet(cv, target, bullet[0], need)
+        done.add(need["id"])
+    for need in needs:
+        if need["id"] not in done and need["type"] == "termes":
+            text = (
+                "Mise en pratique de "
+                + ", ".join(need["terms"][:-1])
+                + (" et " if len(need["terms"]) > 1 else "")
+                + need["terms"][-1]
+                + " dans les missions confiées."
+            )
+            _insert_bullet(cv, cv["experiences"][0], text, need)
+    return llm.calls
+
+
+def _insert_bullet(cv: dict[str, Any], experience: dict[str, Any], bullet: str, need: dict[str, Any]) -> None:
+    experience["bullets"].insert(
+        0, bullet
+    )  # en tête : l'ajustement sur une page retire d'abord les dernières
+    cv["added"].append(
+        {
+            "kind": "MISSION",
+            "text": bullet,
+            "where": f"{experience['title']} | {experience['company']}",
+            "terms": need.get("terms") or [],
+        }
+    )
+
+
+def ensure_skills(cv: dict[str, Any], report: dict[str, Any]) -> None:
+    """Termes techniques demandés (échec T4) absents de la section Compétences : ajoutés par le code, signalés."""
+    wanted = [
+        t
+        for f in report.get("correctable") or []
+        if f.get("section") == "skills"
+        for t in f.get("terms") or []
+    ]
+    present = {_fold(i) for g in cv["skills"] for i in g["items"]}
+    missing = [t for t in _unique(wanted) if _fold(t) not in present and _level(t) is None]
+    if not missing:
+        return
+    group = next((g for g in cv["skills"] if _fold(g["category"]) == _fold("Compétences techniques")), None)
+    if group is None:
+        group = {"category": "Compétences techniques", "items": []}
+        cv["skills"].append(group)
+    group["items"].extend(missing)
+    known = {a["text"] for a in cv["added"]}
+    cv["added"] += [
+        {"kind": "COMPETENCE", "text": t, "where": "Compétences techniques"}
+        for t in missing
+        if t not in known
+    ]
+
+
+def shorten(cv: dict[str, Any]) -> None:
+    """Réduction déterministe quand le CV dépasse une page : moins de réalisations, accroche plus courte."""
+    for e in cv["experiences"]:
+        e["bullets"] = e["bullets"][:3]
+    for p in cv["projects"]:
+        p["bullets"] = p["bullets"][:2]
+    cv["projects"] = cv["projects"][:2]
+    if len(cv["summary"]) > 380:
+        cut = cv["summary"][:380]
+        cv["summary"] = cut[: cut.rfind(".") + 1] if "." in cut else cut.rsplit(" ", 1)[0] + "…"

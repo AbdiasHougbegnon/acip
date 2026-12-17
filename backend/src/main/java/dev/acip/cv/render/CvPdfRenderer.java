@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class CvPdfRenderer {
 
-	private static final float MARGIN = 48;
+	private static final float MARGIN = 36;
 
 	private static final float WIDTH = PDRectangle.A4.getWidth() - 2 * MARGIN;
 
@@ -40,6 +40,11 @@ public class CvPdfRenderer {
 	private final PDFont oblique = new PDType1Font(Standard14Fonts.FontName.HELVETICA_OBLIQUE);
 
 	public byte[] render(JsonNode cv, byte[] photo, String title) {
+		return render(CvLines.of(cv), photo, title);
+	}
+
+	/** Rend des lignes déjà construites : le CV ({@link CvLines}) ou la lettre ({@link LetterLines}). */
+	public byte[] render(List<Line> lines, byte[] photo, String title) {
 		try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 			PDDocumentInformation info = doc.getDocumentInformation();
 			info.setTitle(title);
@@ -47,26 +52,27 @@ public class CvPdfRenderer {
 			Writer writer = new Writer(doc);
 			if (photo != null) {
 				PDImageXObject image = PDImageXObject.createFromByteArray(doc, photo, "photo");
-				float h = 96;
+				float h = 84;
 				float w = h * image.getWidth() / image.getHeight();
 				writer.stream.drawImage(image, PDRectangle.A4.getWidth() - MARGIN - w, writer.y - h + 14, w, h);
 				writer.rightLimit = WIDTH - w - 12;
 			}
-			for (Line line : CvLines.of(cv)) {
+			for (Line line : lines) {
 				switch (line.kind()) {
-					case NAME -> writer.text(line.text(), this.bold, 20, 0, 6);
-					case TITLE -> writer.text(line.text(), this.bold, 12.5f, 0, 4);
-					case CONTACT -> writer.text(line.text(), this.regular, 9, 0, 2);
+					case NAME -> writer.text(line.text(), this.bold, 18, 0, 0);
+					case PARAGRAPH -> writer.text(line.text(), this.regular, 10.5f, 0, 9);
+					case TITLE -> writer.text(line.text(), this.bold, 11.5f, 0, 2);
+					case CONTACT -> writer.text(line.text(), this.regular, 8.5f, 0, 1);
 					case SECTION -> {
 						writer.rightLimit = WIDTH;
-						writer.space(10);
+						writer.space(6);
 						writer.text(line.text().toUpperCase(java.util.Locale.ROOT), this.bold, 10.5f, 0, 2);
 						writer.rule();
 					}
-					case ITEM_TITLE -> writer.text(line.text(), this.bold, 10, 0, 6);
-					case ITEM_META -> writer.text(line.text(), this.oblique, 9, 0, 1);
-					case BULLET -> writer.bullet(line.text(), this.regular, 9.5f);
-					case TEXT -> writer.text(line.text(), this.regular, 9.5f, 0, 3);
+					case ITEM_TITLE -> writer.text(line.text(), this.bold, 9.5f, 0, 3);
+					case ITEM_META -> writer.text(line.text(), this.oblique, 8.5f, 0, 0);
+					case BULLET -> writer.bullet(line.text(), this.regular, 9);
+					case TEXT -> writer.text(line.text(), this.regular, 9, 0, 1);
 				}
 			}
 			writer.stream.close();
@@ -136,16 +142,16 @@ public class CvPdfRenderer {
 		void text(String raw, PDFont font, float size, float indent, float before) throws IOException {
 			space(before);
 			for (String line : wrap(encodable(raw, font), font, size, this.rightLimit - indent)) {
-				space(size * 1.25f);
+				space(size * 1.18f);
 				write(line, font, size, MARGIN + indent);
 			}
 		}
 
 		void bullet(String raw, PDFont font, float size) throws IOException {
-			space(1.5f);
+			space(0.5f);
 			List<String> lines = wrap(encodable(raw, font), font, size, this.rightLimit - 12);
 			for (int i = 0; i < lines.size(); i++) {
-				space(size * 1.25f);
+				space(size * 1.18f);
 				if (i == 0) {
 					write("•", font, size, MARGIN + 2);
 				}

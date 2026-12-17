@@ -92,7 +92,7 @@ export class OffersPage {
         }
       }
       if (this.selected()) await this.refreshCvs()
-      const generating = this.cvs().some((c) => c.status === 'GENERATING')
+      const generating = this.cvs().some((c) => ['GENERATING', 'EVALUATING', 'OPTIMIZING'].includes(c.status))
       if (generating || this.offers().some((o) => o.status === 'ANALYZING' || o.matchStatus === 'COMPUTING')) this.startPolling()
       else this.stopPolling()
     } catch (error) {
@@ -201,7 +201,7 @@ export class OffersPage {
       this.cvSelected.set(created)
       await this.refreshCvs()
       this.startPolling()
-      this.message.set({ kind: 'ok', text: 'Génération du CV lancée : deux agents travaillent sur ton PC, compte 10 à 20 minutes.' })
+      this.message.set({ kind: 'ok', text: 'Génération lancée : rédaction, 10 tests ATS puis jusqu\'à 3 optimisations, sur ton PC. Compte 10 à 30 minutes.' })
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
     } finally {
@@ -209,9 +209,31 @@ export class OffersPage {
     }
   }
 
+  protected cvStatusLabel(cv: CvVersion): string {
+    switch (cv.status) {
+      case 'GENERATING':
+        return 'rédaction…'
+      case 'EVALUATING':
+        return `tests ATS, cycle ${cv.cycle}…`
+      case 'OPTIMIZING':
+        return `optimisation ${cv.cycle + 1}/3…`
+      case 'READY':
+        return cv.atsApplicable ? `${cv.atsPassed}/${cv.atsApplicable} tests` : 'prêt'
+      case 'BLOCKED':
+        return 'bloqué'
+      default:
+        return 'échec'
+    }
+  }
+
   protected cvFile(format: 'pdf' | 'docx', photo: boolean): string {
     const cv = this.cvSelected()
     return cv ? this.api.cvFile(cv.id, format, photo) : '#'
+  }
+
+  protected letterFile(format: 'pdf' | 'docx'): string {
+    const cv = this.cvSelected()
+    return cv ? this.api.letterFile(cv.id, format) : '#'
   }
 
   protected scoreClass(value: number | null): string {

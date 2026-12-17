@@ -78,9 +78,19 @@ class CvApiTests {
 		this.tasks.complete(task.id(), task.leaseToken(), Map.of("cv", cv, "plan", Map.of("headline", "x")),
 				new RunMetadata("qwen3.5", null, "cv-generate.v1", null, 1000L, null, null));
 
+		Map<String, Object> evaluating = read(client().get().uri("/api/v1/cv/" + v1.get("id")).retrieve().body(String.class));
+		assertThat(evaluating.get("status")).isEqualTo("EVALUATING");
+		assertThat(this.tasks.get(task.id()).payloadJson()).as("copie du profil effacée").isEqualTo("{}");
+		AiTask evaluation = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		Map<String, Object> rendered = cast(this.tasks.readJson(evaluation.payloadJson()).get("rendered"));
+		assertThat((String) rendered.get("pdfText")).as("les tests portent sur le PDF réellement rendu").contains("Alex Démo");
+		assertThat(rendered.get("pdfPages")).isEqualTo(1);
+		this.tasks.complete(evaluation.id(), evaluation.leaseToken(), Map.of("report", report(9, 9, List.of())),
+				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
 		Map<String, Object> ready = read(client().get().uri("/api/v1/cv/" + v1.get("id")).retrieve().body(String.class));
 		assertThat(ready.get("status")).isEqualTo("READY");
-		assertThat(this.tasks.get(task.id()).payloadJson()).as("copie du profil effacée").isEqualTo("{}");
+		assertThat(ready.get("atsPassed")).isEqualTo(9);
+		assertThat(ready.get("bestCycle")).isEqualTo(0);
 
 		ResponseEntity<byte[]> pdf = client().get().uri("/api/v1/cv/" + v1.get("id") + "/pdf?photo=false").retrieve()
 			.toEntity(byte[].class);
@@ -100,11 +110,69 @@ class CvApiTests {
 		String offerId = readyOffer();
 		String id = (String) read(client().post().uri("/api/v1/offers/" + offerId + "/cv").retrieve().body(String.class)).get("id");
 		AiTask task = this.tasks.lease("w", List.of("cv.generate")).orElseThrow();
-		Map<String, Object> cv = Map.of("header", Map.of("firstName", "Alex"), "checks",
+		Map<String, Object> cv = Map.of("header", Map.of("firstName", "Alex"), "title", "Titre", "checks",
 				List.of(Map.of("level", "BLOQUANT", "where", "Accroche", "message", "Bac+8 absent du profil")));
 		this.tasks.complete(task.id(), task.leaseToken(), Map.of("cv", cv, "plan", Map.of()),
 				new RunMetadata("qwen3.5", null, "cv-generate.v1", null, 1000L, null, null));
+		client().get().uri("/api/v1/cv/" + id).retrieve().toBodilessEntity();
+		AiTask evaluation = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		this.tasks.complete(evaluation.id(), evaluation.leaseToken(), Map.of("report", report(9, 9, List.of())),
+				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
 		assertThat(read(client().get().uri("/api/v1/cv/" + id).retrieve().body(String.class)).get("status")).isEqualTo("BLOCKED");
+	}
+
+	@Test
+	void correctableFailuresTriggerAnOptimisationCycleAndTheBestCycleIsKept() {
+		String offerId = readyOffer();
+		String id = (String) read(client().post().uri("/api/v1/offers/" + offerId + "/cv").retrieve().body(String.class)).get("id");
+		AiTask generation = this.tasks.lease("w", List.of("cv.generate")).orElseThrow();
+		Map<String, Object> cv0 = this.json.readValue(CvRenderTests.CV, Map.class);
+		this.tasks.complete(generation.id(), generation.leaseToken(), Map.of("cv", cv0, "plan", Map.of("headline", "x")),
+				new RunMetadata("qwen3.5:4b", null, "cv-generate.v3", null, 1000L, null, null));
+		advance(id);
+
+		AiTask eval0 = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		List<Map<String, Object>> failures = List.of(Map.of("reason", "Mots-clés absents", "correctable", true, "hint", "x",
+				"terms", List.of("Kubernetes")));
+		this.tasks.complete(eval0.id(), eval0.leaseToken(), Map.of("report", report(7, 9, failures)),
+				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
+		assertThat(advance(id).get("status")).isEqualTo("OPTIMIZING");
+
+		AiTask optimize = this.tasks.lease("w", List.of("cv.optimize")).orElseThrow();
+		Map<String, Object> optPayload = this.tasks.readJson(optimize.payloadJson());
+		assertThat(optPayload).containsKeys("profile", "cv", "report", "plan");
+		Map<String, Object> cv1 = new java.util.HashMap<>(cv0);
+		cv1.put("title", "Administrateur systèmes et réseaux, Kubernetes");
+		this.tasks.complete(optimize.id(), optimize.leaseToken(), Map.of("cv", cv1),
+				new RunMetadata("qwen3.5:4b", null, "cv-optimize.v1", null, 1000L, null, null));
+		Map<String, Object> cycle1 = advance(id);
+		assertThat(cycle1.get("status")).isEqualTo("EVALUATING");
+		assertThat(cycle1.get("cycle")).isEqualTo(1);
+		assertThat(this.tasks.get(optimize.id()).payloadJson()).as("copie du profil effacée").isEqualTo("{}");
+
+		AiTask eval1 = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		this.tasks.complete(eval1.id(), eval1.leaseToken(), Map.of("report", report(9, 9, List.of())),
+				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
+		Map<String, Object> done = advance(id);
+		assertThat(done.get("status")).isEqualTo("READY");
+		assertThat(done.get("bestCycle")).isEqualTo(1);
+		assertThat(cast(done.get("cv")).get("title")).isEqualTo("Administrateur systèmes et réseaux, Kubernetes");
+		List<?> cycles = this.json.readValue(client().get().uri("/api/v1/cv/" + id + "/cycles").retrieve().body(String.class), List.class);
+		assertThat(cycles).hasSize(2);
+	}
+
+	private Map<String, Object> advance(String id) {
+		return read(client().get().uri("/api/v1/cv/" + id).retrieve().body(String.class));
+	}
+
+	private static Map<String, Object> report(int passed, int applicable, List<Map<String, Object>> correctable) {
+		return Map.of("passed", passed, "applicable", applicable, "score", 70 + passed, "tests", List.of(),
+				"correctable", correctable);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> cast(Object value) {
+		return (Map<String, Object>) value;
 	}
 
 	@Test

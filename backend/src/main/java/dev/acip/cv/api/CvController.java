@@ -9,6 +9,7 @@ import dev.acip.cv.application.CvService;
 import dev.acip.cv.application.CvService.CvVersion;
 import dev.acip.cv.render.CvDocxRenderer;
 import dev.acip.cv.render.CvPdfRenderer;
+import dev.acip.cv.render.LetterLines;
 import dev.acip.offers.application.OfferService;
 import dev.acip.profile.application.ProfileDocumentService;
 import dev.acip.profile.application.ProfileExceptions;
@@ -62,13 +63,18 @@ class CvController {
 		return this.cvs.get(id);
 	}
 
+	@GetMapping("/api/v1/cv/{id}/cycles")
+	List<CvService.Cycle> cycles(@PathVariable UUID id) {
+		return this.cvs.cycles(id);
+	}
+
 	@GetMapping("/api/v1/cv/{id}/pdf")
 	ResponseEntity<byte[]> pdf(@PathVariable UUID id, @RequestParam(defaultValue = "true") boolean photo,
 			@RequestParam(defaultValue = "false") boolean download) {
 		CvVersion cv = ready(id);
 		Photo picture = photo ? photo() : null;
 		byte[] body = this.pdf.render(cv.cv(), picture == null ? null : picture.bytes(), title(cv));
-		return file(body, "application/pdf", filename(cv, photo, "pdf"), download);
+		return file(body, "application/pdf", filename(cv, "CV", photo, "pdf"), download);
 	}
 
 	@GetMapping("/api/v1/cv/{id}/docx")
@@ -78,7 +84,34 @@ class CvController {
 		byte[] body = this.docx.render(cv.cv(), picture == null ? null : picture.bytes(),
 				picture != null && picture.png(), title(cv));
 		return file(body, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-				filename(cv, photo, "docx"), true);
+				filename(cv, "CV", photo, "docx"), true);
+	}
+
+	@GetMapping("/api/v1/cv/{id}/letter/pdf")
+	ResponseEntity<byte[]> letterPdf(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean download) {
+		CvVersion cv = withLetter(id);
+		byte[] body = this.pdf.render(LetterLines.of(cv.cv().path("letter")), null, letterTitle(cv));
+		return file(body, "application/pdf", filename(cv, "LM", true, "pdf"), download);
+	}
+
+	@GetMapping("/api/v1/cv/{id}/letter/docx")
+	ResponseEntity<byte[]> letterDocx(@PathVariable UUID id) {
+		CvVersion cv = withLetter(id);
+		byte[] body = this.docx.render(LetterLines.of(cv.cv().path("letter")), null, false, letterTitle(cv));
+		return file(body, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				filename(cv, "LM", true, "docx"), true);
+	}
+
+	private CvVersion withLetter(UUID id) {
+		CvVersion cv = ready(id);
+		if (!cv.cv().path("letter").isObject()) {
+			throw new CvService.CvException("Cette version n'a pas de lettre de motivation.");
+		}
+		return cv;
+	}
+
+	private String letterTitle(CvVersion cv) {
+		return title(cv).replaceFirst("^CV", "Lettre de motivation");
 	}
 
 	private CvVersion ready(UUID id) {
@@ -107,10 +140,10 @@ class CvController {
 		return ("CV " + h.path("firstName").asString("") + " " + h.path("lastName").asString("")).strip();
 	}
 
-	private String filename(CvVersion cv, boolean photo, String extension) {
+	private String filename(CvVersion cv, String kind, boolean photo, String extension) {
 		var h = cv.cv().path("header");
 		String company = this.offers.get(cv.offerId()).company();
-		String raw = String.join("_", "CV", h.path("firstName").asString(""), h.path("lastName").asString(""),
+		String raw = String.join("_", kind, h.path("firstName").asString(""), h.path("lastName").asString(""),
 				company == null ? "" : company, "v" + cv.version()) + (photo ? "" : "_sans-photo");
 		String ascii = Normalizer.normalize(raw, Normalizer.Form.NFKD).replaceAll("\\p{M}", "")
 			.replaceAll("[^A-Za-z0-9_-]+", "-")

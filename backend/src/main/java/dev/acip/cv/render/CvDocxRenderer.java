@@ -28,6 +28,11 @@ public class CvDocxRenderer {
 	private static final String FONT = "Calibri";
 
 	public byte[] render(JsonNode cv, byte[] photo, boolean photoIsPng, String title) {
+		return render(CvLines.of(cv), photo, photoIsPng, title);
+	}
+
+	/** Rend des lignes déjà construites : le CV ({@link CvLines}) ou la lettre ({@link LetterLines}). */
+	public byte[] render(java.util.List<Line> lines, byte[] photo, boolean photoIsPng, String title) {
 		try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 			doc.getProperties().getCoreProperties().setTitle(title);
 			doc.getProperties().getCoreProperties().setCreator("ACIP");
@@ -40,7 +45,7 @@ public class CvDocxRenderer {
 				p.createRun().addPicture(new ByteArrayInputStream(photo), photoIsPng ? PictureType.PNG : PictureType.JPEG,
 						"photo", Units.toEMU(width), Units.toEMU(height));
 			}
-			for (Line line : CvLines.of(cv)) {
+			for (Line line : lines) {
 				XWPFParagraph p = doc.createParagraph();
 				p.setSpacingAfter(40);
 				switch (line.kind()) {
@@ -63,6 +68,10 @@ public class CvDocxRenderer {
 						run(p, "•\t" + line.text(), 10, false, false);
 					}
 					case TEXT -> run(p, line.text(), 10, false, false);
+					case PARAGRAPH -> {
+						p.setSpacingBefore(160);
+						run(p, line.text(), 11, false, false);
+					}
 				}
 			}
 			doc.write(out);
