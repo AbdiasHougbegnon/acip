@@ -50,11 +50,13 @@ class CvRenderTests {
 			text = new PDFTextStripper().getText(doc);
 		}
 		assertThat(text).contains("Alex Démo", "alex@example.org", "Administrateur systèmes et réseaux en alternance",
-				"Rythme : 3 semaines / 1 semaine", "EXPÉRIENCE PROFESSIONNELLE", "Développeur back-end — Démo SAS",
-				"02/2025 – 07/2025", "FORMATION", "Cycle ingénieur (Bac+5) — École Démo", "Depuis 09/2024",
+				"Rythme : 3 semaines / 1 semaine", "EXPÉRIENCE PROFESSIONNELLE", "Développeur back-end | Démo SAS",
+				"02/2025 à 07/2025", "FORMATION", "Cycle ingénieur (Bac+5) | École Démo", "Depuis 09/2024",
 				"COMPÉTENCES", "Systèmes : Linux, Windows Server, Active Directory", "j’administre");
 		assertThat(text.indexOf("PROFIL")).isLessThan(text.indexOf("EXPÉRIENCE")).isLessThan(text.indexOf("FORMATION"));
 		assertThat(text).contains(">= 2 ans").as("un caractère hors police est remplacé, pas perdu");
+		assertThat(text).doesNotContain("—").doesNotContain("–").as("aucun tiret long dans le CV");
+		assertThat(text).contains("2 ans, sécurité").as("un tiret long écrit par un agent devient une virgule");
 	}
 
 	@Test

@@ -46,7 +46,12 @@ TEXT = {
         {"id": "inexistant", "title": "Poste inventé", "bullets": ["Ne doit pas apparaître"]},
     ],
     "projects": [{"id": "p1", "bullets": ["Application de quiz avec un LLM local"]}],
-    "skillGroups": [{"category": "Développement", "items": ["Java", "Spring Boot", "Kubernetes", "java"]}],
+    "skillGroups": [
+        {
+            "category": "Développement",
+            "items": ["Java", "Spring Boot", "Kubernetes", "java", "Bac +2", "Alternance"],
+        }
+    ],
 }
 
 
@@ -115,4 +120,39 @@ def test_pipeline_plans_then_writes_without_sending_identity(mock, settings, bac
     result = body(complete)["result"]
     assert result["cv"]["header"]["email"] == "alex@example.org"
     assert result["plan"]["headline"] == "Développeur Java en alternance"
-    assert body(complete)["run"]["promptVersion"] == "cv-generate.v1"
+    assert body(complete)["run"]["promptVersion"] == "cv-generate.v3"
+
+
+def test_target_company_and_superlatives_are_checked_and_diplomas_are_not_skills() -> None:
+    analysis = {**ANALYSIS, "company": "Exemple Assurances SA"}
+    text = CvText.model_validate(
+        {**TEXT, "summary": "Profil parfaitement adapté, passionné par les API REST en Java."}
+    )
+    cv = assemble(FULL_PROFILE, analysis, TargetPlan.model_validate(PLAN), text)
+    messages = [c["message"] for c in cv["checks"] if c["level"] == "ATTENTION"]
+    assert any("ne cite pas l'entreprise visée (Exemple Assurances SA)" in m for m in messages)
+    assert any("« parfaitement »" in m for m in messages)
+    skills = [i for g in cv["skills"] for i in g["items"]]
+    assert "Bac +2" not in skills and "Alternance" not in skills, (
+        "diplôme et contrat ne sont pas des compétences"
+    )
+    assert not any(a["text"] in ("Bac +2", "Alternance") for a in cv["added"])
+
+    named = CvText.model_validate(
+        {**TEXT, "summary": "Je souhaite rejoindre Exemple Assurances SA en alternance."}
+    )
+    cv = assemble(FULL_PROFILE, analysis, TargetPlan.model_validate(PLAN), named)
+    assert not any("entreprise visée" in c["message"] for c in cv["checks"])
+
+
+def test_agent_text_never_keeps_long_dashes() -> None:
+    text = CvText.model_validate(
+        {**TEXT, "title": "Administrateur systèmes — alternance", "summary": "Sécurité – réseaux—systèmes."}
+    )
+    cv = assemble(FULL_PROFILE, ANALYSIS, TargetPlan.model_validate(PLAN), text)
+    rendered = json.dumps(
+        {k: cv[k] for k in ("title", "summary", "experiences", "skills")}, ensure_ascii=False
+    )
+    assert "—" not in rendered and "–" not in rendered
+    assert cv["title"] == "Administrateur systèmes, alternance"
+    assert cv["summary"] == "Sécurité, réseaux-systèmes."

@@ -27,16 +27,14 @@ def _guard(ollama: OllamaClient, settings: Settings) -> MemoryGuard:
 # Routage par défaut si le backend est arrêté (identique à la migration V2 du backend).
 FALLBACK_ROUTES = [
     ModelRoute(role="classification", model="llama3.2"),
+    # qwen3.5:4b : deux fois plus rapide que le 9B sur ce portable, qualité jugée équivalente (17/12/2026).
+    *(
+        ModelRoute(role=role, model="qwen3.5:4b", options={"think": False})
+        for role in ("analyse_offre", "strategie_expert", "redaction_cv")
+    ),
     *(
         ModelRoute(role=role, model="qwen3.5", options={"think": False})
-        for role in (
-            "extraction",
-            "analyse_offre",
-            "matching_explication",
-            "strategie_expert",
-            "redaction_cv",
-            "redaction_lettre",
-        )
+        for role in ("extraction", "matching_explication", "redaction_lettre")
     ),
     ModelRoute(role="relecture", model="qwen3.5", options={"think": False, "temperature": 0}),
     ModelRoute(role="embeddings", model="embeddinggemma"),

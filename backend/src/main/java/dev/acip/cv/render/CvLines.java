@@ -33,7 +33,7 @@ public final class CvLines {
 				s(alt, "startDate") == null ? null : "Disponible à partir de " + month(s(alt, "startDate")),
 				alt.path("durationMonths").isNumber() ? alt.path("durationMonths").asInt() + " mois" : null);
 		if (rhythm != null) {
-			lines.add(new Line(Kind.CONTACT, "Alternance — " + rhythm));
+			lines.add(new Line(Kind.CONTACT, "Alternance : " + rhythm));
 		}
 		if (s(cv, "summary") != null) {
 			lines.add(new Line(Kind.SECTION, "Profil"));
@@ -42,7 +42,7 @@ public final class CvLines {
 		if (!cv.path("experiences").isEmpty()) {
 			lines.add(new Line(Kind.SECTION, "Expérience professionnelle"));
 			for (JsonNode e : cv.path("experiences")) {
-				lines.add(new Line(Kind.ITEM_TITLE, join(" — ", s(e, "title"), s(e, "company"))));
+				lines.add(new Line(Kind.ITEM_TITLE, join(" | ", s(e, "title"), s(e, "company"))));
 				lines.add(new Line(Kind.ITEM_META, join(" · ", period(s(e, "startDate"), s(e, "endDate"), false),
 						contract(s(e, "contractType")), s(e, "location"))));
 				e.path("bullets").forEach(b -> lines.add(new Line(Kind.BULLET, b.asString(""))));
@@ -51,7 +51,7 @@ public final class CvLines {
 		if (!cv.path("projects").isEmpty()) {
 			lines.add(new Line(Kind.SECTION, "Projets"));
 			for (JsonNode p : cv.path("projects")) {
-				lines.add(new Line(Kind.ITEM_TITLE, join(" — ", s(p, "name"), s(p, "url"))));
+				lines.add(new Line(Kind.ITEM_TITLE, join(" | ", s(p, "name"), s(p, "url"))));
 				p.path("bullets").forEach(b -> lines.add(new Line(Kind.BULLET, b.asString(""))));
 			}
 		}
@@ -59,7 +59,7 @@ public final class CvLines {
 			lines.add(new Line(Kind.SECTION, "Formation"));
 			for (JsonNode e : cv.path("education")) {
 				String degree = s(e, "degree") != null ? s(e, "degree") : s(e, "program");
-				lines.add(new Line(Kind.ITEM_TITLE, join(" — ", join(" ", degree,
+				lines.add(new Line(Kind.ITEM_TITLE, join(" | ", join(" ", degree,
 						s(e, "degreeLevel") == null ? null : "(" + s(e, "degreeLevel") + ")"), s(e, "school"))));
 				lines.add(new Line(Kind.ITEM_META, join(" · ", period(s(e, "startDate"), s(e, "endDate"),
 						e.path("current").asBoolean(false)), s(e, "specialty"))));
@@ -68,7 +68,7 @@ public final class CvLines {
 		if (!cv.path("certifications").isEmpty()) {
 			lines.add(new Line(Kind.SECTION, "Certifications"));
 			for (JsonNode c : cv.path("certifications")) {
-				lines.add(new Line(Kind.BULLET, join(" — ", s(c, "name"), s(c, "issuer"),
+				lines.add(new Line(Kind.BULLET, join(" | ", s(c, "name"), s(c, "issuer"),
 						s(c, "date") == null ? null : month(s(c, "date")))));
 			}
 		}
@@ -87,7 +87,18 @@ public final class CvLines {
 					s(l, "level") == null ? null : "(" + s(l, "level") + ")")));
 			lines.add(new Line(Kind.TEXT, String.join(" · ", langs)));
 		}
-		return lines.stream().filter(l -> l.text() != null && !l.text().isBlank()).toList();
+		return lines.stream()
+			.filter(l -> l.text() != null && !l.text().isBlank())
+			.map(l -> new Line(l.kind(), withoutLongDashes(l.text())))
+			.toList();
+	}
+
+	/**
+	 * Aucun tiret long ni demi-cadratin dans le CV (choix de l'utilisateur, 17/12/2026), quelle que soit l'origine du
+	 * texte : profil, agents ou gabarit. Entre deux mots il devient une virgule, ailleurs un trait d'union.
+	 */
+	static String withoutLongDashes(String text) {
+		return text.replaceAll("\\s*[\u2014\u2013]\\s+", ", ").replaceAll("[\u2014\u2013]", "-");
 	}
 
 	static String month(String yyyyMm) {
@@ -101,7 +112,7 @@ public final class CvLines {
 		if (end == null || current) {
 			return start == null ? month(end) : "Depuis " + month(start);
 		}
-		return (start == null ? "" : month(start) + " – ") + month(end);
+		return (start == null ? "" : month(start) + " à ") + month(end);
 	}
 
 	private static String contract(String type) {

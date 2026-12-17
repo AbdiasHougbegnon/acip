@@ -36,3 +36,8 @@ def _unique(values: list[str]) -> list[str]:
             seen.add(key)
             out.append(value)
     return out
+
+
+def without_long_dashes(value: str) -> str:
+    """Aucun tiret long (—) ni demi-cadratin (–) dans un CV (choix de l'utilisateur) : virgule entre deux mots."""
+    return re.sub(r"[\u2014\u2013]", "-", re.sub(r"\s*[\u2014\u2013]\s+", ", ", value))

@@ -23,12 +23,12 @@ from pydantic.alias_generators import to_camel
 from ..contracts import LeasedTask
 from ..facts import _level, profile_evidence
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold, _unique
-from .job_intelligence import _sum
+from ..text import _fold, _unique, without_long_dashes
+from .job_intelligence import GENERIC_TERMS, _sum
 from .ollama_llm import OllamaCrewLLM
 
 TASK_TYPE = "cv.generate"
-PROMPT_VERSION = "cv-generate.v1"
+PROMPT_VERSION = "cv-generate.v3"
 PLAN_ROLE = "strategie_expert"
 WRITE_ROLE = "redaction_cv"
 
@@ -107,12 +107,16 @@ WRITE_DESCRIPTION = """Rédige le contenu du CV pour cette offre, à partir du p
 </parcours>
 
 Règles :
-- Ne cite JAMAIS de nom d'entreprise, de date, d'école, de diplôme ni de certification : le gabarit les ajoute.
+- Dans l'accroche, cite le nom de l'entreprise qui recrute (celle de l'offre) : le recruteur doit voir que le CV
+  lui est destiné.
+- Ne cite AUCUN autre nom d'entreprise, ni date, école, diplôme ou certification : le gabarit les ajoute depuis
+  le parcours.
 - Pour chaque expérience retenue (par son id) : un intitulé adapté et 3 à 5 réalisations commençant par un verbe
   d'action, avec les mots-clés exacts de l'offre quand ils décrivent ce que le candidat a fait.
 - Une accroche de 3 à 4 lignes ciblée sur le poste.
 - Des groupes de compétences (ex. Systèmes, Réseaux, Développement, Outils), mots-clés de l'offre en premier.
-- Français professionnel, sobre, sans superlatifs."""
+- Français professionnel, sobre, sans superlatifs.
+- N'utilise jamais le tiret long (—) ni le demi-cadratin (–) : préfère une virgule ou les deux-points."""
 
 
 def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
@@ -182,6 +186,7 @@ def assemble(
     profile: dict[str, Any], analysis: dict[str, Any], plan: TargetPlan, text: CvText
 ) -> dict[str, Any]:
     """Le code construit le CV : faits verrouillés depuis le profil, textes des agents contrôlés et signalés."""
+    text = CvText.model_validate(_strip_dashes(text.model_dump(mode="json", by_alias=True)))
     identity = profile.get("identity") or {}
     prefs = profile.get("preferences") or {}
     corpus = " ".join(_fold(e["text"]) for e in profile_evidence(profile))
@@ -232,7 +237,8 @@ def assemble(
     added: list[dict[str, Any]] = []
     skill_groups = []
     for group in text.skill_groups:
-        items = _unique(group.items)[:12]
+        # Un diplôme ou un type de contrat n'est pas une compétence (« Bac +2 », « Alternance ») : écarté.
+        items = [i for i in _unique(group.items) if _level(i) is None and _fold(i) not in GENERIC_TERMS][:12]
         for item in items:
             if _fold(item) not in corpus:
                 added.append({"kind": "COMPETENCE", "text": item, "where": f"Compétences — {group.category}"})
@@ -306,7 +312,7 @@ def assemble(
         "languages": [{k: lang.get(k) for k in ("name", "level")} for lang in profile.get("languages") or []],
         "added": added,
     }
-    cv["checks"] = fact_checks(cv, profile)
+    cv["checks"] = fact_checks(cv, profile, analysis.get("company"))
     full_text = _fold(
         json.dumps(
             {k: cv[k] for k in ("title", "summary", "experiences", "projects", "skills")}, ensure_ascii=False
@@ -319,13 +325,29 @@ def assemble(
     return cv
 
 
+# Mots qui affaiblissent un CV au lieu de le renforcer : le recruteur attend des faits.
+_SUPERLATIVE = re.compile(
+    r"\b(?:parfait(?:e|ement)?|excellent(?:e|es|s)?|exceptionnel(?:le|les|s)?|passionn[ée]e?s?|expert(?:e|es|s)?|"
+    r"expertise av[ée]r[ée]e|incontournable|id[ée]al(?:e|es)?|meilleur(?:e|es|s)?|ninja|rockstar)\b",
+    re.IGNORECASE,
+)
 _CERT = re.compile(r"\bcertifi(?:é|ée|és|ées|cation|cations)\b", re.IGNORECASE)
 _YEAR = re.compile(r"\b(19[89]\d|20[0-4]\d)\b")
 
 
-def fact_checks(cv: dict[str, Any], profile: dict[str, Any]) -> list[dict[str, str]]:
+def fact_checks(
+    cv: dict[str, Any], profile: dict[str, Any], target_company: str | None = None
+) -> list[dict[str, str]]:
     """Contrôles déterministes des textes écrits par les agents contre les faits verrouillés du profil."""
     checks: list[dict[str, str]] = []
+    if target_company and _fold(target_company) not in _fold(cv["summary"]):
+        checks.append(
+            {
+                "level": "ATTENTION",
+                "where": "Accroche",
+                "message": f"L'accroche ne cite pas l'entreprise visée ({target_company}).",
+            }
+        )
     texts = [("Titre", cv["title"]), ("Accroche", cv["summary"])]
     texts += [(f"{e['title']} — {e['company']}", b) for e in cv["experiences"] for b in e["bullets"]]
     texts += [(f"Projet {p['name']}", b) for p in cv["projects"] for b in p["bullets"]]
@@ -357,6 +379,15 @@ def fact_checks(cv: dict[str, Any], profile: dict[str, Any]) -> list[dict[str, s
                     "message": f"Niveau de diplôme Bac+{level} absent de ton profil : « {text[:120]} »",
                 }
             )
+        superlative = _SUPERLATIVE.search(text)
+        if superlative:
+            checks.append(
+                {
+                    "level": "ATTENTION",
+                    "where": where,
+                    "message": f"Superlatif à éviter (« {superlative.group(0)} ») : « {text[:120]} »",
+                }
+            )
         if _CERT.search(text) and not any(name and name in _fold(text) for name in cert_names):
             checks.append(
                 {
@@ -379,6 +410,16 @@ def fact_checks(cv: dict[str, Any], profile: dict[str, Any]) -> list[dict[str, s
             {"level": "ATTENTION", "where": "En-tête", "message": "E-mail ou téléphone absent de ton profil."}
         )
     return checks
+
+
+def _strip_dashes(value: Any) -> Any:
+    if isinstance(value, str):
+        return without_long_dashes(value)
+    if isinstance(value, list):
+        return [_strip_dashes(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _strip_dashes(v) for k, v in value.items()}
+    return value
 
 
 def _clean_bullets(bullets: list[str], limit: int) -> list[str]:
