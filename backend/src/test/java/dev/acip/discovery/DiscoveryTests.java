@@ -51,9 +51,11 @@ class DiscoveryTests {
 	void sourcesAreDataAndARunWithoutAKeyIsSkippedAndTraced() {
 		assertThat(this.discovery.sources()).extracting(DiscoveryService.SourceView::kind).contains("LBA", "EMAIL_ALERTS");
 		List<DiscoveryService.Run> runs = this.discovery.runAll();
-		assertThat(runs).hasSize(1);
-		assertThat(runs.get(0).status()).isEqualTo("SKIPPED");
+		assertThat(runs).hasSize(2);
+		assertThat(runs).allMatch(r -> r.status().equals("SKIPPED"));
 		assertThat(runs.get(0).message()).contains("ACIP_LBA_TOKEN");
+		assertThat(runs.get(1).message()).contains("ATS renseigné");
+		assertThat(this.jdbc.sql("SELECT count(*) FROM company WHERE cac40").query(Long.class).single()).isEqualTo(40);
 		assertThat(this.discovery.sources().get(0).lastStatus()).isEqualTo("SKIPPED");
 	}
 

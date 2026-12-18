@@ -45,6 +45,8 @@ public class DiscoveryService {
 
 	private final LbaClient lba;
 
+	private final CareersClient careers;
+
 	private final OfferService offers;
 
 	private final NotificationService notifications;
@@ -53,10 +55,11 @@ public class DiscoveryService {
 
 	private final AtomicBoolean running = new AtomicBoolean();
 
-	public DiscoveryService(JdbcClient jdbc, LbaClient lba, OfferService offers, NotificationService notifications,
-			JsonMapper json) {
+	public DiscoveryService(JdbcClient jdbc, LbaClient lba, CareersClient careers, OfferService offers,
+			NotificationService notifications, JsonMapper json) {
 		this.jdbc = jdbc;
 		this.lba = lba;
+		this.careers = careers;
 		this.offers = offers;
 		this.notifications = notifications;
 		this.json = json;
@@ -116,6 +119,9 @@ public class DiscoveryService {
 				if (source.enabled() && "LBA".equals(source.kind())) {
 					runs.add(runLba(source));
 				}
+				if (source.enabled() && "CAREERS".equals(source.kind())) {
+					runs.add(runCareers(source));
+				}
 			}
 			return runs;
 		}
@@ -140,37 +146,7 @@ public class DiscoveryService {
 			c.path("departements").forEach(d -> departements.add(d.asString("")));
 			List<LbaClient.Job> jobs = this.lba.search(new LbaClient.Search(c.path("romes").asString(""), departements,
 					c.path("targetDiplomaLevel").asString("")));
-			int created = 0;
-			for (LbaClient.Job job : jobs) {
-				if (job.id() == null || job.title() == null) {
-					continue;
-				}
-				int fresh = this.jdbc.sql("""
-						INSERT INTO discovered_offer (source_id, external_id) VALUES (:source, :ext)
-						ON CONFLICT (source_id, external_id) DO UPDATE SET last_seen = now()
-						RETURNING (xmax = 0)""")
-					.param("source", source.id())
-					.param("ext", job.id())
-					.query(Boolean.class)
-					.single() ? 1 : 0;
-				if (fresh == 0) {
-					continue;
-				}
-				try {
-					OfferService.Imported imported = this.offers.fromDiscovery(Source.CONNECTOR, job.applyUrl(), LbaClient.asText(job));
-					this.jdbc.sql("UPDATE discovered_offer SET offer_id = :offer WHERE source_id = :source AND external_id = :ext")
-						.param("offer", imported.offer().id())
-						.param("source", source.id())
-						.param("ext", job.id())
-						.update();
-					if (imported.created()) {
-						created++;
-					}
-				}
-				catch (InvalidOfferException ex) {
-					log.info("Offre {} ignorée : {}", job.id(), ex.getMessage());
-				}
-			}
+			int created = importJobs(source, jobs);
 			if (created > 0) {
 				this.notifications.notify("NEW_OFFERS", created + " nouvelle(s) offre(s) : " + source.name(),
 						"Elles sont en cours d'analyse ; les plus pertinentes recevront un dossier automatiquement.",
@@ -182,6 +158,100 @@ public class DiscoveryService {
 			log.warn("Collecte {} en échec : {}", source.name(), ex.getMessage());
 			return finish(source, runId, "FAILED", 0, 0, ex.getMessage());
 		}
+	}
+
+	/** Importe les offres jamais vues de cette source ; renvoie le nombre d'offres réellement nouvelles. */
+	private int importJobs(SourceView source, List<LbaClient.Job> jobs) {
+		int created = 0;
+		for (LbaClient.Job job : jobs) {
+			if (job.id() == null || job.title() == null) {
+				continue;
+			}
+			boolean fresh = this.jdbc.sql("""
+					INSERT INTO discovered_offer (source_id, external_id) VALUES (:source, :ext)
+					ON CONFLICT (source_id, external_id) DO UPDATE SET last_seen = now()
+					RETURNING (xmax = 0)""")
+				.param("source", source.id())
+				.param("ext", job.id())
+				.query(Boolean.class)
+				.single();
+			if (!fresh) {
+				continue;
+			}
+			try {
+				OfferService.Imported imported = this.offers.fromDiscovery(Source.CONNECTOR, job.applyUrl(), LbaClient.asText(job));
+				this.jdbc.sql("UPDATE discovered_offer SET offer_id = :offer WHERE source_id = :source AND external_id = :ext")
+					.param("offer", imported.offer().id())
+					.param("source", source.id())
+					.param("ext", job.id())
+					.update();
+				if (imported.created()) {
+					created++;
+				}
+			}
+			catch (InvalidOfferException ex) {
+				log.info("Offre {} ignorée : {}", job.id(), ex.getMessage());
+			}
+		}
+		return created;
+	}
+
+	/** Sites carrières : entreprises suivies avec un ATS à API publique ; filtre alternance et Île-de-France. */
+	Run runCareers(SourceView source) {
+		UUID runId = UUID.randomUUID();
+		this.jdbc.sql("INSERT INTO discovery_run (id, source_id, status) VALUES (:id, :source, 'RUNNING')")
+			.param("id", runId)
+			.param("source", source.id())
+			.update();
+		java.util.regex.Pattern keywords = java.util.regex.Pattern.compile(source.config().path("keywords").asString("alternance"),
+				java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+		java.util.regex.Pattern locations = java.util.regex.Pattern.compile(source.config().path("locations").asString("paris"),
+				java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+		List<Map<String, Object>> companies = this.jdbc.sql(
+				"SELECT id, name, ats_kind, ats_id FROM company WHERE enabled AND ats_kind IS NOT NULL ORDER BY name")
+			.query()
+			.listOfRows();
+		if (companies.isEmpty()) {
+			return finish(source, runId, "SKIPPED", 0, 0,
+					"Aucune entreprise avec un ATS renseigné (Greenhouse, Lever ou SmartRecruiters) : complète la liste dans l'onglet Sources.");
+		}
+		int found = 0;
+		int created = 0;
+		List<String> errors = new ArrayList<>();
+		for (Map<String, Object> c : companies) {
+			String name = (String) c.get("name");
+			try {
+				List<LbaClient.Job> kept = new ArrayList<>();
+				for (LbaClient.Job job : this.careers.fetch((String) c.get("ats_kind"), (String) c.get("ats_id"), name)) {
+					String text = job.title() + " " + job.contractTypes() + " " + (job.description() == null ? "" : job.description());
+					String where = job.address() == null || job.address().isBlank() ? text : job.address();
+					if (keywords.matcher(text).find() && locations.matcher(where).find()) {
+						kept.add(this.careers.withDetails(job, (String) c.get("ats_id")));
+					}
+				}
+				found += kept.size();
+				created += importJobs(source, kept);
+				companyStatus((UUID) c.get("id"), "DONE", null);
+			}
+			catch (RuntimeException ex) {
+				errors.add(name + " : " + ex.getMessage());
+				companyStatus((UUID) c.get("id"), "FAILED", ex.getMessage());
+			}
+		}
+		if (created > 0) {
+			this.notifications.notify("NEW_OFFERS", created + " nouvelle(s) offre(s) sur les sites carrières",
+					"Elles sont en cours d'analyse.", "/offres", "discovery-" + runId);
+		}
+		return finish(source, runId, errors.isEmpty() ? "DONE" : "FAILED", found, created,
+				errors.isEmpty() ? null : String.join(" ; ", errors));
+	}
+
+	private void companyStatus(UUID id, String status, String error) {
+		this.jdbc.sql("UPDATE company SET last_run_at = now(), last_status = :s, last_error = :e WHERE id = :id")
+			.param("s", status)
+			.param("e", error)
+			.param("id", id)
+			.update();
 	}
 
 	private Run finish(SourceView source, UUID runId, String status, int found, int created, String message) {

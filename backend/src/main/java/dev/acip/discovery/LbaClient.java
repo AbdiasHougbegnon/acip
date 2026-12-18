@@ -76,7 +76,7 @@ public class LbaClient {
 		return b.build();
 	}
 
-	static List<Job> parse(JsonNode root) {
+	public static List<Job> parse(JsonNode root) {
 		List<Job> jobs = new ArrayList<>();
 		for (JsonNode j : root.path("jobs")) {
 			JsonNode id = j.path("identifier");
@@ -94,7 +94,7 @@ public class LbaClient {
 			offer.path("to_be_acquired_skills").forEach(s -> skills.add(s.asString("")));
 			JsonNode diploma = offer.path("target_diploma");
 			jobs.add(new Job(external, text(offer, "title"), company, text(workplace.path("location"), "address"),
-					String.join(", ", types), text(contract, "start"),
+					types.isEmpty() ? "Alternance" : "Alternance (" + String.join(", ", types) + ")", text(contract, "start"),
 					contract.path("duration").isNumber() ? contract.path("duration").asInt() : null, text(contract, "remote"),
 					text(j.path("apply"), "url"), text(offer.path("publication"), "creation"), text(offer, "description"),
 					skills.stream().filter(s -> !s.isBlank()).toList(),
@@ -104,12 +104,12 @@ public class LbaClient {
 	}
 
 	/** Texte de l'offre tel que l'analyse le lit : les champs structurés puis la description. */
-	static String asText(Job job) {
+	public static String asText(Job job) {
 		StringBuilder t = new StringBuilder();
 		line(t, "Intitulé", job.title());
 		line(t, "Entreprise", job.company());
 		line(t, "Lieu", job.address());
-		line(t, "Contrat", job.contractTypes().isBlank() ? "Alternance" : "Alternance (" + job.contractTypes() + ")");
+		line(t, "Contrat", job.contractTypes());
 		line(t, "Début", job.start());
 		line(t, "Durée (mois)", job.durationMonths() == null ? null : job.durationMonths().toString());
 		line(t, "Télétravail", job.remote());
