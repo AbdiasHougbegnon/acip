@@ -74,6 +74,14 @@ public class OfferService {
 		return save(Source.URL, OfferPages.checkUrl(url).toString(), null, this.fetcher.fetchText(url));
 	}
 
+	/** Offre collectée automatiquement (connecteur ou alerte e-mail) : texte déjà extrait, lien vers l'annonce. */
+	public Imported fromDiscovery(Source source, String url, String text) {
+		if (source != Source.CONNECTOR && source != Source.EMAIL) {
+			throw new IllegalArgumentException("Source de collecte inattendue : " + source);
+		}
+		return save(source, url, null, text);
+	}
+
 	public Imported fromFile(String filename, byte[] content) {
 		UploadReader.FileType type = this.reader.detectDocument(filename, content);
 		return save(Source.FILE, null, filename, this.reader.readText(type, content));

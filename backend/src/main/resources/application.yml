@@ -15,6 +15,17 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  mail:
+    # Notifications par e-mail (facultatif) : serveur SMTP de l'utilisateur, renseigné dans .env.
+    host: ${ACIP_SMTP_HOST:}
+    port: ${ACIP_SMTP_PORT:587}
+    username: ${ACIP_SMTP_USER:}
+    password: ${ACIP_SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.connectiontimeout: 15000
+      mail.smtp.timeout: 30000
   servlet:
     multipart:
       max-file-size: 10MB
@@ -41,3 +52,25 @@ acip:
     lease-duration: 10m
     max-attempts: 5
     reaper-interval-ms: 30000
+  mail:
+    # Destinataire des notifications (ton adresse). Vide = notifications dans l'appli seulement.
+    to: ${ACIP_MAIL_TO:}
+    from: ${ACIP_SMTP_USER:}
+  app-url: ${ACIP_APP_URL:http://127.0.0.1:5173}
+  approval:
+    window: 35m
+    reminder-before: 10m
+  lba:
+    # Clé d'API La bonne alternance (compte gratuit sur api.apprentissage.beta.gouv.fr). Vide = source inactive.
+    token: ${ACIP_LBA_TOKEN:}
+  imap:
+    # Lecture des alertes d'offres et des réponses (lecture seule, mot de passe d'application). Vide = inactif.
+    host: ${ACIP_IMAP_HOST:}
+    port: ${ACIP_IMAP_PORT:993}
+    user: ${ACIP_IMAP_USER:}
+    password: ${ACIP_IMAP_PASSWORD:}
+  discovery:
+    interval: 2h
+  autopilot:
+    enabled: ${ACIP_AUTOPILOT:true}
+    priorities: HAUTE,MOYENNE

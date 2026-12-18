@@ -1,0 +1,344 @@
+package dev.acip.applications;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import dev.acip.cv.application.CvService;
+import dev.acip.cv.application.CvService.CvVersion;
+import dev.acip.notifications.NotificationService;
+import dev.acip.offers.application.OfferService;
+import dev.acip.offers.domain.JobOffer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Candidatures : du dossier prêt à l'envoi, en passant par l'approbation de l'utilisateur, jusqu'au suivi.
+ *
+ * <p>Un CV prêt (10 tests passés ou meilleur cycle retenu, aucun contrôle bloquant) ouvre une demande d'approbation
+ * avec un délai de 35 minutes, une notification et un rappel avant l'échéance. Une absence de réponse ne vaut jamais
+ * autorisation : le délai écoulé, la demande expire. À l'approbation, le CV et la lettre sont figés : c'est cette
+ * version, et elle seule, qui sera envoyée puis réutilisée pour l'entretien. Une offre n'est envoyée qu'une fois.
+ */
+@Service
+public class ApplicationService {
+
+	public enum Status {
+		PENDING_APPROVAL, ON_HOLD, APPROVED, REJECTED, CORRECTION_REQUESTED, EXPIRED, SUBMITTED, REPLIED, INTERVIEW,
+		CLOSED
+	}
+
+	public record Application(UUID id, UUID offerId, UUID cvVersionId, Status status, Instant approvalDeadline,
+			Instant reminderSentAt, Instant decidedAt, String decisionNote, JsonNode sentDocuments, Instant submittedAt,
+			String submissionChannel, String submissionProof, String outcome, Instant createdAt, Instant updatedAt,
+			String offerTitle, String offerCompany, String offerUrl, String offerLocation, Integer cvVersion,
+			Integer atsPassed, Integer atsApplicable, Integer fit, String priority) {
+	}
+
+	public record Event(UUID id, String type, JsonNode data, Instant createdAt) {
+	}
+
+	public static class ApplicationException extends RuntimeException {
+
+		public ApplicationException(String message) {
+			super(message);
+		}
+	}
+
+	private final JdbcClient jdbc;
+
+	private final NotificationService notifications;
+
+	private final CvService cvs;
+
+	private final OfferService offers;
+
+	private final JsonMapper json;
+
+	private final Duration window;
+
+	private final Duration reminder;
+
+	public ApplicationService(JdbcClient jdbc, NotificationService notifications, CvService cvs, OfferService offers,
+			JsonMapper json, @Value("${acip.approval.window:35m}") Duration window,
+			@Value("${acip.approval.reminder-before:10m}") Duration reminder) {
+		this.jdbc = jdbc;
+		this.notifications = notifications;
+		this.cvs = cvs;
+		this.offers = offers;
+		this.json = json;
+		this.window = window;
+		this.reminder = reminder;
+	}
+
+	// --- Lecture ---
+
+	public List<Application> list(Status status) {
+		return this.jdbc.sql(SELECT + (status == null ? "" : " WHERE a.status = :status") + " ORDER BY a.created_at DESC")
+			.params(status == null ? Map.<String, Object>of() : Map.<String, Object>of("status", status.name()))
+			.query((rs, i) -> map(rs))
+			.list();
+	}
+
+	public Application get(UUID id) {
+		return this.jdbc.sql(SELECT + " WHERE a.id = :id")
+			.param("id", id)
+			.query((rs, i) -> map(rs))
+			.optional()
+			.orElseThrow(() -> new ApplicationException("Candidature introuvable."));
+	}
+
+	public List<Event> events(UUID id) {
+		return this.jdbc.sql("SELECT id, type, data::text AS data, created_at FROM application_event WHERE application_id = :id ORDER BY created_at")
+			.param("id", id)
+			.query((rs, i) -> new Event(rs.getObject("id", UUID.class), rs.getString("type"),
+					this.json.readTree(rs.getString("data")), rs.getTimestamp("created_at").toInstant()))
+			.list();
+	}
+
+	// --- Ouverture, rappel, expiration : avancent seuls, que l'interface soit ouverte ou non ---
+
+	@Scheduled(fixedDelayString = "${acip.approval.interval-ms:20000}")
+	public void tick() {
+		openForReadyCvs();
+		remindAndExpire();
+	}
+
+	/** Une demande d'approbation par CV prêt, pour la dernière version de chaque offre pas encore envoyée. */
+	@Transactional
+	public void openForReadyCvs() {
+		List<Map<String, Object>> ready = this.jdbc.sql("""
+				SELECT v.id, v.offer_id FROM cv_version v
+				WHERE v.status = 'READY'
+				  AND v.version = (SELECT max(version) FROM cv_version w WHERE w.offer_id = v.offer_id)
+				  AND NOT EXISTS (SELECT 1 FROM application a WHERE a.cv_version_id = v.id)
+				  AND NOT EXISTS (SELECT 1 FROM application a WHERE a.offer_id = v.offer_id
+				                  AND a.status IN ('PENDING_APPROVAL', 'ON_HOLD', 'APPROVED', 'SUBMITTED', 'REPLIED',
+				                                   'INTERVIEW', 'CLOSED', 'REJECTED'))""")
+			.query()
+			.listOfRows();
+		for (Map<String, Object> row : ready) {
+			UUID id = UUID.randomUUID();
+			UUID offerId = (UUID) row.get("offer_id");
+			Instant deadline = Instant.now().plus(this.window);
+			int created = this.jdbc.sql("""
+					INSERT INTO application (id, offer_id, cv_version_id, status, approval_deadline)
+					VALUES (:id, :offer, :cv, 'PENDING_APPROVAL', :deadline) ON CONFLICT (cv_version_id) DO NOTHING""")
+				.param("id", id)
+				.param("offer", offerId)
+				.param("cv", row.get("id"))
+				.param("deadline", java.sql.Timestamp.from(deadline))
+				.update();
+			if (created == 1) {
+				event(id, "APPROVAL_REQUESTED", Map.of("deadline", deadline.toString()));
+				Application app = get(id);
+				this.notifications.notify("APPROVAL_REQUESTED", "Candidature à approuver : " + label(app),
+						"Dossier prêt : " + app.atsPassed() + "/" + app.atsApplicable() + " tests ATS réussis, adéquation "
+								+ (app.fit() == null ? "?" : app.fit()) + ". Tu as " + this.window.toMinutes()
+								+ " minutes pour décider ; sans réponse, rien n'est envoyé.",
+						"/candidatures/" + id, "approval-" + id);
+			}
+		}
+	}
+
+	@Transactional
+	public void remindAndExpire() {
+		for (Application app : list(Status.PENDING_APPROVAL)) {
+			Instant now = Instant.now();
+			if (app.approvalDeadline() != null && now.isAfter(app.approvalDeadline())) {
+				if (move(app.id(), List.of(Status.PENDING_APPROVAL), Status.EXPIRED, null)) {
+					event(app.id(), "APPROVAL_EXPIRED", Map.of());
+					this.notifications.notify("APPROVAL_EXPIRED", "Délai écoulé : " + label(app),
+							"Aucune décision dans le délai : la candidature n'est pas envoyée. Tu peux encore l'approuver depuis l'appli.",
+							"/candidatures/" + app.id(), "expired-" + app.id());
+				}
+			}
+			else if (app.reminderSentAt() == null && app.approvalDeadline() != null
+					&& now.isAfter(app.approvalDeadline().minus(this.reminder))) {
+				this.jdbc.sql("UPDATE application SET reminder_sent_at = now() WHERE id = :id AND reminder_sent_at IS NULL")
+					.param("id", app.id())
+					.update();
+				event(app.id(), "APPROVAL_REMINDER", Map.of());
+				this.notifications.notify("APPROVAL_REMINDER", "Rappel : " + label(app) + " attend ta décision",
+						"Il reste " + this.reminder.toMinutes() + " minutes avant l'expiration de la demande.",
+						"/candidatures/" + app.id(), "reminder-" + app.id());
+			}
+		}
+	}
+
+	// --- Décisions de l'utilisateur ---
+
+	@Transactional
+	public Application approve(UUID id, String note) {
+		Application app = get(id);
+		CvVersion cv = this.cvs.get(app.cvVersionId());
+		if (!"READY".equals(cv.status())) {
+			throw new ApplicationException("Ce dossier n'est pas prêt à l'envoi (statut " + cv.status() + ").");
+		}
+		JobOffer offer = this.offers.get(app.offerId());
+		Map<String, Object> frozen = new java.util.LinkedHashMap<>();
+		frozen.put("cvVersion", cv.version());
+		frozen.put("cv", cv.cv());
+		frozen.put("letter", cv.cv().path("letter"));
+		frozen.put("report", cv.report());
+		frozen.put("offerUrl", offer.url());
+		frozen.put("offerText", offer.rawText());
+		frozen.put("frozenAt", Instant.now().toString());
+		int updated = this.jdbc.sql("""
+				UPDATE application SET status = 'APPROVED', decided_at = now(), decision_note = :note,
+				    sent_documents = CAST(:docs AS jsonb), updated_at = now()
+				WHERE id = :id AND status IN ('PENDING_APPROVAL', 'ON_HOLD', 'EXPIRED')""")
+			.param("note", note)
+			.param("docs", this.json.writeValueAsString(frozen))
+			.param("id", id)
+			.update();
+		if (updated != 1) {
+			throw new ApplicationException("Cette candidature ne peut plus être approuvée (statut " + app.status() + ").");
+		}
+		event(id, "APPLICATION_APPROVED", note == null ? Map.of() : Map.of("note", note));
+		return get(id);
+	}
+
+	@Transactional
+	public Application reject(UUID id, String note) {
+		return decide(id, List.of(Status.PENDING_APPROVAL, Status.ON_HOLD, Status.EXPIRED, Status.APPROVED),
+				Status.REJECTED, "APPLICATION_REJECTED", note);
+	}
+
+	@Transactional
+	public Application hold(UUID id, String note) {
+		return decide(id, List.of(Status.PENDING_APPROVAL), Status.ON_HOLD, "APPLICATION_ON_HOLD", note);
+	}
+
+	/** Demande de correction : la candidature est close et une nouvelle version du dossier est générée. */
+	@Transactional
+	public Application requestCorrection(UUID id, String note) {
+		Application app = decide(id, List.of(Status.PENDING_APPROVAL, Status.ON_HOLD, Status.EXPIRED, Status.APPROVED),
+				Status.CORRECTION_REQUESTED, "CORRECTION_REQUESTED", note);
+		CvVersion next = this.cvs.generate(app.offerId());
+		event(id, "REGENERATION_STARTED", Map.of("cvVersion", next.version()));
+		return get(id);
+	}
+
+	/** Envoi déclaré (manuel, ou confirmé après la soumission dans Chrome) : une seule fois par offre. */
+	@Transactional
+	public Application submitted(UUID id, String channel, String proof) {
+		Application app = get(id);
+		if (app.status() != Status.APPROVED) {
+			throw new ApplicationException("Seule une candidature approuvée peut être envoyée.");
+		}
+		try {
+			int updated = this.jdbc.sql("""
+					UPDATE application SET status = 'SUBMITTED', submitted_at = now(), submission_channel = :channel,
+					    submission_proof = :proof, updated_at = now()
+					WHERE id = :id AND status = 'APPROVED'""")
+				.param("channel", channel == null || channel.isBlank() ? "MANUEL" : channel)
+				.param("proof", proof)
+				.param("id", id)
+				.update();
+			if (updated != 1) {
+				throw new ApplicationException("Cette candidature a changé entre-temps.");
+			}
+		}
+		catch (DuplicateKeyException ex) {
+			throw new ApplicationException("Une candidature a déjà été envoyée pour cette offre : aucun second envoi.");
+		}
+		event(id, "APPLICATION_SUBMITTED", Map.of("channel", channel == null ? "MANUEL" : channel));
+		this.notifications.notify("APPLICATION_SUBMITTED", "Candidature envoyée : " + label(app),
+				"Envoi enregistré" + (proof == null || proof.isBlank() ? "." : " : " + proof), "/candidatures/" + id,
+				"submitted-" + id);
+		return get(id);
+	}
+
+	/** Réponse du recruteur : réponse simple, entretien, ou dossier clos. */
+	@Transactional
+	public Application response(UUID id, Status kind, String note) {
+		if (kind != Status.REPLIED && kind != Status.INTERVIEW && kind != Status.CLOSED) {
+			throw new ApplicationException("Réponse inconnue.");
+		}
+		Application app = decide(id, List.of(Status.SUBMITTED, Status.REPLIED, Status.INTERVIEW), kind,
+				kind == Status.INTERVIEW ? "INTERVIEW_DETECTED" : "RECRUITER_RESPONSE_RECEIVED", note);
+		this.jdbc.sql("UPDATE application SET outcome = :note WHERE id = :id").param("note", note).param("id", id).update();
+		if (kind == Status.INTERVIEW) {
+			this.notifications.notify("INTERVIEW", "Entretien : " + label(app),
+					"Prépare-toi avec la liste des prérequis de l'offre et les documents envoyés.",
+					"/offres?offre=" + app.offerId(), "interview-" + id + "-" + Instant.now().getEpochSecond() / 3600);
+		}
+		return get(id);
+	}
+
+	private Application decide(UUID id, List<Status> from, Status to, String eventType, String note) {
+		Application app = get(id);
+		if (!move(id, from, to, note)) {
+			throw new ApplicationException("Action impossible depuis le statut " + app.status() + ".");
+		}
+		event(id, eventType, note == null ? Map.of() : Map.of("note", note));
+		return get(id);
+	}
+
+	private boolean move(UUID id, List<Status> from, Status to, String note) {
+		return this.jdbc.sql("""
+				UPDATE application SET status = :to, decided_at = coalesce(decided_at, now()),
+				    decision_note = coalesce(:note, decision_note), updated_at = now()
+				WHERE id = :id AND status IN (:from)""")
+			.param("to", to.name())
+			.param("note", note)
+			.param("id", id)
+			.param("from", from.stream().map(Enum::name).toList())
+			.update() == 1;
+	}
+
+	private void event(UUID applicationId, String type, Map<String, ?> data) {
+		this.jdbc.sql("INSERT INTO application_event (id, application_id, type, data) VALUES (:id, :app, :type, CAST(:data AS jsonb))")
+			.param("id", UUID.randomUUID())
+			.param("app", applicationId)
+			.param("type", type)
+			.param("data", this.json.writeValueAsString(data))
+			.update();
+	}
+
+	private static String label(Application app) {
+		return String.join(" | ", java.util.stream.Stream.of(app.offerTitle(), app.offerCompany())
+			.filter(x -> x != null && !x.isBlank())
+			.toList());
+	}
+
+	private static final String SELECT = """
+			SELECT a.id, a.offer_id, a.cv_version_id, a.status, a.approval_deadline, a.reminder_sent_at, a.decided_at,
+			       a.decision_note, a.sent_documents::text AS sent_documents, a.submitted_at, a.submission_channel,
+			       a.submission_proof, a.outcome, a.created_at, a.updated_at,
+			       o.title, o.company, o.url, o.location, v.version, v.ats_passed, v.ats_applicable, m.fit, m.priority
+			FROM application a
+			JOIN job_offer o ON o.id = a.offer_id
+			JOIN cv_version v ON v.id = a.cv_version_id
+			LEFT JOIN offer_match m ON m.offer_id = a.offer_id""";
+
+	private Application map(ResultSet rs) throws SQLException {
+		return new Application(rs.getObject("id", UUID.class), rs.getObject("offer_id", UUID.class),
+				rs.getObject("cv_version_id", UUID.class), Status.valueOf(rs.getString("status")),
+				instant(rs, "approval_deadline"), instant(rs, "reminder_sent_at"), instant(rs, "decided_at"),
+				rs.getString("decision_note"),
+				rs.getString("sent_documents") == null ? null : this.json.readTree(rs.getString("sent_documents")),
+				instant(rs, "submitted_at"), rs.getString("submission_channel"), rs.getString("submission_proof"),
+				rs.getString("outcome"), instant(rs, "created_at"), instant(rs, "updated_at"), rs.getString("title"),
+				rs.getString("company"), rs.getString("url"), rs.getString("location"), (Integer) rs.getObject("version"),
+				(Integer) rs.getObject("ats_passed"), (Integer) rs.getObject("ats_applicable"),
+				(Integer) rs.getObject("fit"), rs.getString("priority"));
+	}
+
+	private static Instant instant(ResultSet rs, String column) throws SQLException {
+		var t = rs.getTimestamp(column);
+		return t == null ? null : t.toInstant();
+	}
+}

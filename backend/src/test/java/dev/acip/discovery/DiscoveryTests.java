@@ -1,0 +1,107 @@
+package dev.acip.discovery;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import dev.acip.TestcontainersConfiguration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Sources en base, passage tracé, source sans clé marquée « ignorée » (rien n'est simulé), pilote automatique. */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+class DiscoveryTests {
+
+	@Autowired
+	DiscoveryService discovery;
+
+	@Autowired
+	AutopilotService autopilot;
+
+	@Autowired
+	MailWatcher mail;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	@BeforeEach
+	void clean() {
+		this.jdbc.sql("DELETE FROM discovery_run").update();
+		this.jdbc.sql("DELETE FROM notification").update();
+		this.jdbc.sql("DELETE FROM mail_seen").update();
+		this.jdbc.sql("DELETE FROM cv_version").update();
+		this.jdbc.sql("DELETE FROM offer_match").update();
+		this.jdbc.sql("DELETE FROM job_offer").update();
+	}
+
+	@org.junit.jupiter.api.AfterEach
+	void dropProfile() {
+		this.jdbc.sql("DELETE FROM profile").update();
+	}
+
+	@Test
+	void sourcesAreDataAndARunWithoutAKeyIsSkippedAndTraced() {
+		assertThat(this.discovery.sources()).extracting(DiscoveryService.SourceView::kind).contains("LBA", "EMAIL_ALERTS");
+		List<DiscoveryService.Run> runs = this.discovery.runAll();
+		assertThat(runs).hasSize(1);
+		assertThat(runs.get(0).status()).isEqualTo("SKIPPED");
+		assertThat(runs.get(0).message()).contains("ACIP_LBA_TOKEN");
+		assertThat(this.discovery.sources().get(0).lastStatus()).isEqualTo("SKIPPED");
+	}
+
+	@Test
+	void autopilotPicksTheBestRelevantOfferWithoutADossier() {
+		this.jdbc.sql("INSERT INTO profile (id, data, version) VALUES (1, '{}', 1) ON CONFLICT DO NOTHING").update();
+		UUID low = offer("BASSE", 30);
+		UUID good = offer("MOYENNE", 60);
+		UUID best = offer("HAUTE", 80);
+		assertThat(this.autopilot.next()).contains(best);
+		this.jdbc.sql("""
+				INSERT INTO cv_version (id, offer_id, version, status, profile_version) VALUES (:id, :offer, 1, 'READY', 1)""")
+			.param("id", UUID.randomUUID())
+			.param("offer", best)
+			.update();
+		assertThat(this.autopilot.next()).contains(good);
+		assertThat(low).isNotNull();
+		this.jdbc.sql("UPDATE cv_version SET status = 'GENERATING'").update();
+		assertThat(this.autopilot.next()).as("un dossier à la fois").isEmpty();
+	}
+
+	@Test
+	void anInterviewEmailNotifiesOnceAndAnAlertFromAForbiddenSiteAsksForManualImport() {
+		this.mail.handle("<1@exemple>", new MailAlerts.Mail("rh@exemple-sa.fr", "Convocation à un entretien", "Bonjour", null), Set.of());
+		this.mail.handle("<1@exemple>", new MailAlerts.Mail("rh@exemple-sa.fr", "Convocation à un entretien", "Bonjour", null), Set.of());
+		this.mail.handle("<2@exemple>", new MailAlerts.Mail("alert@linkedin.com", "Nouvelles offres pour vous", null,
+				"<a href=\"https://www.linkedin.com/jobs/view/123/\">Offre</a>"), Set.of());
+		assertThat(this.jdbc.sql("SELECT count(*) FROM notification WHERE type = 'INTERVIEW'").query(Long.class).single()).isEqualTo(1);
+		assertThat(this.jdbc.sql("SELECT body FROM notification WHERE type = 'MANUAL_OFFER'").query(String.class).single())
+			.contains("linkedin.com");
+		assertThat(this.jdbc.sql("SELECT count(*) FROM job_offer").query(Long.class).single()).as("LinkedIn jamais lu").isZero();
+	}
+
+	private UUID offer(String priority, int fit) {
+		UUID id = UUID.randomUUID();
+		this.jdbc.sql("""
+				INSERT INTO job_offer (id, source, raw_text, text_sha256, status, analysis) VALUES (:id, 'TEXT', 'x', :sha, 'ANALYZED', '{}')""")
+			.param("id", id)
+			.param("sha", id.toString())
+			.update();
+		this.jdbc.sql("""
+				INSERT INTO offer_match (offer_id, profile_version, analysis_task_id, status, fit, priority)
+				VALUES (:id, 1, :task, 'DONE', :fit, :priority)""")
+			.param("id", id)
+			.param("task", UUID.randomUUID())
+			.param("fit", fit)
+			.param("priority", priority)
+			.update();
+		return id;
+	}
+}

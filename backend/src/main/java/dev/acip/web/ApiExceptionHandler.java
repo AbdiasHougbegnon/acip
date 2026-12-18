@@ -1,6 +1,7 @@
 package dev.acip.web;
 
 import dev.acip.aitasks.application.AiTaskNotFoundException;
+import dev.acip.applications.ApplicationService;
 import dev.acip.aitasks.application.LeaseConflictException;
 import dev.acip.cv.application.CvService;
 import dev.acip.offers.application.InvalidOfferException;
@@ -70,6 +71,13 @@ class ApiExceptionHandler {
 	ProblemDetail cv(CvService.CvException ex) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
 		problem.setTitle("CV indisponible");
+		return problem;
+	}
+
+	@ExceptionHandler(ApplicationService.ApplicationException.class)
+	ProblemDetail application(ApplicationService.ApplicationException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
+		problem.setTitle("Candidature");
 		return problem;
 	}
 }

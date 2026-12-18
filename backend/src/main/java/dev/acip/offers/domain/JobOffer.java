@@ -20,7 +20,7 @@ public record JobOffer(
 		Instant createdAt) {
 
 	public enum Source {
-		TEXT, FILE, URL
+		TEXT, FILE, URL, CONNECTOR, EMAIL
 	}
 
 	public enum Status {
