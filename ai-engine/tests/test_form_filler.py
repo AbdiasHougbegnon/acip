@@ -87,3 +87,20 @@ def test_a_captcha_always_stops_the_automation(page, tmp_path) -> None:
         shot=tmp_path / "shot.png",
     )
     assert outcome.status == "NEEDS_USER" and "CAPTCHA" in outcome.reason
+
+
+def test_linkedin_and_indeed_are_never_automated(tmp_path) -> None:
+    class NoPage:
+        def goto(self, *args, **kwargs):
+            raise AssertionError("la page ne doit pas être ouverte")
+
+    for url in ("https://www.linkedin.com/jobs/view/1/", "https://fr.indeed.com/viewjob?jk=1"):
+        outcome = fill_and_submit(
+            NoPage(),
+            url,
+            applicant(tmp_path),
+            click_submit=True,
+            accept_consent=True,
+            shot=tmp_path / "s.png",
+        )
+        assert outcome.status == "NEEDS_USER" and "postule toi-même" in outcome.reason

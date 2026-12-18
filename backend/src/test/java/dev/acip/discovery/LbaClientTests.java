@@ -8,9 +8,9 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Lecture d'une réponse de GET /job/v1/search, au format de la spécification OpenAPI publiée. */
-class LbaClientTests {
+public class LbaClientTests {
 
-	static final String RESPONSE = """
+	public static final String RESPONSE = """
 			{"jobs":[{"identifier":{"id":"abc123","partner_label":"La bonne alternance","partner_job_id":"abc123"},
 			  "workplace":{"name":"EXEMPLE SA","brand":null,"legal_name":"EXEMPLE SA","location":{"address":"1 rue de l'Exemple 92100 Boulogne-Billancourt","geopoint":{"type":"Point","coordinates":[2.24,48.83]}}},
 			  "apply":{"url":"https://labonnealternance.apprentissage.beta.gouv.fr/emploi/abc123","recipient_id":"x"},

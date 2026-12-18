@@ -18,9 +18,9 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Le PDF et le DOCX gardent un texte extractible, dans l'ordre, avec les sections standard lues par les ATS. */
-class CvRenderTests {
+public class CvRenderTests {
 
-	static final String CV = """
+	public static final String CV = """
 			{"header":{"firstName":"Alex","lastName":"Démo","email":"alex@example.org","phone":"06 00 00 00 00",
 			  "city":"Paris","postalCode":"75011","github":"github.com/alex-demo"},
 			 "title":"Administrateur systèmes et réseaux en alternance",
@@ -111,7 +111,7 @@ class CvRenderTests {
 		fitted.path("experiences").forEach(e -> assertThat(e.path("bullets").size()).isGreaterThanOrEqualTo(2));
 		assertThat(fitted.path("header").path("lastName").asString()).isEqualTo("Démo");
 	}
-	static final String LETTER = """
+	public static final String LETTER = """
 			{"header":{"firstName":"Alex","lastName":"Démo","email":"alex@example.org","phone":"06 00 00 00 00",
 			  "address":"1 rue de l'Exemple","city":"Paris","postalCode":"75011"},
 			 "recipient":{"company":"Exemple SA","location":"Paris"},"date":"2026-12-18",

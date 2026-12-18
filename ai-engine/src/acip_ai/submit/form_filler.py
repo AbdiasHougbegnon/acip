@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 CAPTCHA = re.compile(
     r"recaptcha|hcaptcha|turnstile|captcha|challenges\.cloudflare|arkoselabs|funcaptcha", re.I
@@ -29,6 +30,8 @@ CONFIRMED = re.compile(
     r"|thank you for (applying|your application)|application (has been )?(received|submitted|sent))",
     re.I,
 )
+# Sites dont les conditions interdisent le remplissage par robot : l'utilisateur postule lui-même.
+FORBIDDEN_HOSTS = ("linkedin.com", "indeed.com", "indeed.fr", "glassdoor.com", "glassdoor.fr")
 CONSENT = re.compile(
     r"(j'accepte|accepte|consent|rgpd|gdpr|politique de confidentialit|privacy|conditions)", re.I
 )
@@ -104,6 +107,12 @@ def _blocked(page: Any) -> str | None:
 def fill_and_submit(
     page: Any, url: str, applicant: Applicant, *, click_submit: bool, accept_consent: bool, shot: Path
 ) -> Outcome:
+    host = (urlparse(url).hostname or "").lower()
+    if any(host == h or host.endswith("." + h) for h in FORBIDDEN_HOSTS):
+        return Outcome(
+            "NEEDS_USER",
+            f"{host} interdit le remplissage par robot : postule toi-même avec les documents prêts dans la fiche.",
+        )
     page.goto(url, wait_until="domcontentloaded", timeout=45_000)
     page.wait_for_timeout(1_500)
     if reason := _blocked(page):
