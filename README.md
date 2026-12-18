@@ -92,7 +92,8 @@ La CI GitHub Actions lance les trois suites et vérifie qu'aucun secret n'est pu
 | CV | 7 à 8 min | 12 min |
 | Cycle d'optimisation | 6 à 12 min | non mesuré |
 
-Boucle réelle sur une offre anonymisée : 5/9 tests réussis au départ, **8/9 après un cycle** (score 68 → 89).
+Chaîne complète réelle sur une offre anonymisée (collecte manuelle, dossier lancé par le pilote automatique) :
+5/10 tests réussis à la génération, **9/10 après un cycle d'optimisation** (score 67 → 96), en 33 minutes.
 
 ## Données et confidentialité
 

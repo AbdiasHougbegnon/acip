@@ -353,7 +353,7 @@ def aligned_title(title: str, offer_title: str | None) -> str:
     if not words:
         return title
     have = sum(1 for w in words if _fold(w) in _fold(title))
-    if have * 2 >= len(words):
+    if have * 2 > len(words):  # plus de la moitié des mots de l'intitulé, tous pour un intitulé de deux mots
         return title
     if "alternance" not in clean.lower():
         clean += " en alternance"

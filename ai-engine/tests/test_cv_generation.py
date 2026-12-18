@@ -302,3 +302,15 @@ def test_lab_mode_builds_a_fictional_profile_and_marks_the_cv(mock, settings, ba
     assert profile["synthetic"] is True
     assert profile["education"][0]["school"] == "École Fictive Polytechnique"
     assert result["cv"]["experiences"][0]["company"] == "Entreprise Fictive Démo SAS"
+
+
+def test_a_title_sharing_one_word_out_of_two_is_replaced() -> None:
+    from acip_ai.crews.cv_generation import aligned_title
+
+    assert (
+        aligned_title(
+            "Ingénieur Systèmes d'Information, Cybersécurité et IA",
+            "Alternance Administrateur Systèmes - Paris H/F",
+        )
+        == "Administrateur Systèmes en alternance"
+    )

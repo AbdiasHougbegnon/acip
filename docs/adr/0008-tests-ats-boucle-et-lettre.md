@@ -65,3 +65,18 @@ complète par le modèle a défait une partie du cycle 1 : arrêt pour absence d
    qualité va dans « Savoir-être », le reste dans « Compétences techniques » ; tout est signalé.
 8. **Lettre** : 150 mots au minimum pour T9 (le modèle 4B écrit des lettres de 170 à 250 mots ; la consigne
    demande toujours 250 à 400).
+
+## Mesure de bout en bout, chaîne complète (backend + worker réels, nuit du 18/12/2026)
+
+Offre réelle anonymisée, dossier lancé par le pilote automatique, qwen3.5:4b sur le portable. Génération (plan, CV,
+lettre) 10 min 52 ; chaque évaluation ATS 5 s ; chaque optimisation 9 à 11 min.
+
+| Cycle | Tests réussis | Score moyen |
+|---|---|---|
+| 0 (génération) | 5/10 | 67 |
+| 1 (optimisation) | **9/10** | **96** |
+| 2 (optimisation) | 9/10 | 94 |
+
+Cycle 1 retenu ; seul T3 (proximité de sens) restait à 73 pour un seuil de 75. Puis demande d'approbation ouverte et
+notification créée ; sans clic, rien n'est parti. Corrigé ensuite : titre du CV gardé seulement s'il partage plus
+de la moitié des mots de l'intitulé (ici « Systèmes » seul ne suffisait pas) ; intitulé nettoyé pour T9.
