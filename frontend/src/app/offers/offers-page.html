@@ -256,11 +256,45 @@
                     </tbody>
                   </table>
                   <p class="small muted">{{ rep.disclaimer }}</p>
+                  <p><a [href]="reportFile()">Télécharger le rapport ATS (PDF)</a></p>
                 }
                 @if (cvPreview(); as url) { <iframe class="cv-preview" title="Aperçu du CV" [src]="url"></iframe> }
               }
             }
           </section>
+
+          @if (prep(); as p) {
+            <section class="match prep">
+              <h3>Prérequis à maîtriser avant l'entretien <span class="count">{{ p.done }}/{{ p.total }}</span></h3>
+              <p class="small muted">Calculés par le code à partir de l'offre, de ton profil et du CV{{ p.cvVersion ? ' v' + p.cvVersion : '' }}. Tout ce que le CV affirme peut être demandé en entretien : ces points passent en premier.</p>
+              <div class="progress" role="progressbar" aria-label="Préparation" [attr.aria-valuenow]="p.progress" aria-valuemin="0" aria-valuemax="100">
+                <span [style.width.%]="p.progress"></span>
+              </div>
+              <p class="small">Préparation : {{ p.progress }} %</p>
+              @for (g of prepGroups; track g.id) {
+                @if (prepItems(g.id).length) {
+                  <h4>{{ g.label }} <span class="count">{{ prepItems(g.id).length }}</span></h4>
+                  <table class="grid-table">
+                    <thead><tr><th>Révisé</th><th>Compétence</th><th>Importance</th><th>Niveau attendu</th><th>Ton niveau</th><th>À acquérir</th><th>Priorité</th><th>Ressources</th></tr></thead>
+                    <tbody>
+                      @for (item of prepItems(g.id); track item.key) {
+                        <tr [class.done]="item.done">
+                          <td><input type="checkbox" [checked]="item.done" [attr.aria-label]="'Révisé : ' + item.name" (change)="togglePrep(item, $any($event.target).checked)" /></td>
+                          <td><b>{{ item.name }}</b>@if (item.description && item.description !== item.name) { <div class="small muted">{{ item.description }}</div> }</td>
+                          <td>{{ item.importance }}</td>
+                          <td>{{ item.expectedLevel }}</td>
+                          <td>{{ item.candidateLevel }}</td>
+                          <td>{{ item.gap }}</td>
+                          <td>{{ item.priority }}</td>
+                          <td class="small">@for (r of item.resources; track r.url) { <a [href]="r.url" target="_blank" rel="noopener noreferrer">{{ r.label }}</a><br /> }</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                }
+              }
+            </section>
+          }
 
           <h3>Mots-clés ATS <span class="count">{{ a.keywords.length }}</span></h3>
           <p class="small muted">Poids de 1 à 10 calculé par le code : répétition, place dans l'offre, exigence obligatoire.</p>

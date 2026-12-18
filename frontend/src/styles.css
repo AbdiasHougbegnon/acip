@@ -175,3 +175,54 @@ h3 { font-size: 0.95rem; margin: 18px 0 8px; display: flex; align-items: center;
   max-width: 70ch;
   line-height: 1.5;
 }
+
+.progress {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--line);
+  overflow: hidden;
+  max-width: 420px;
+}
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+tr.done td {
+  opacity: 0.6;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-decoration: none;
+  color: inherit;
+}
+.tile b {
+  font-size: 1.8rem;
+  color: var(--accent);
+}
+.notif {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.notif.unread b {
+  color: var(--accent);
+}
+.countdown {
+  color: var(--warn);
+}
+tr.clickable {
+  cursor: pointer;
+}
+tr.selected td {
+  background: var(--accent-soft);
+}

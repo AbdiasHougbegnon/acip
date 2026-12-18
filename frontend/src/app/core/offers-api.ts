@@ -133,6 +133,28 @@ export type CoverLetter = {
   words: number
   checks: CvCheck[]
 }
+export type PrepGroup = 'IMPERATIF' | 'APPROFONDIR' | 'COMPLEMENTAIRE'
+export type Prerequisite = {
+  key: string
+  name: string
+  description: string | null
+  group: PrepGroup
+  importance: string
+  expectedLevel: string
+  candidateLevel: string
+  gap: string
+  priority: string
+  resources: { label: string; url: string }[]
+  done: boolean
+}
+export type Prerequisites = {
+  offerId: string
+  cvVersion: number | null
+  total: number
+  done: number
+  progress: number
+  items: Prerequisite[]
+}
 export type CvVersion = {
   id: string
   offerId: string
@@ -191,6 +213,18 @@ export class OffersApi {
 
   cvFile(cvId: string, format: 'pdf' | 'docx', photo: boolean, download = true): string {
     return `/api/v1/cv/${cvId}/${format}?photo=${photo}${format === 'pdf' ? `&download=${download}` : ''}`
+  }
+
+  prerequisites(offerId: string): Promise<Prerequisites> {
+    return firstValueFrom(this.http.get<Prerequisites>(`${this.base}/${offerId}/prerequisites`))
+  }
+
+  markPrerequisite(offerId: string, key: string, done: boolean): Promise<Prerequisites> {
+    return firstValueFrom(this.http.put<Prerequisites>(`${this.base}/${offerId}/prerequisites`, { key, done }))
+  }
+
+  reportFile(cvId: string): string {
+    return `/api/v1/cv/${cvId}/report/pdf`
   }
 
   letterFile(cvId: string, format: 'pdf' | 'docx'): string {

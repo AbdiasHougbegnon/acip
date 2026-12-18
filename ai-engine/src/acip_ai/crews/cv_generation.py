@@ -339,6 +339,15 @@ def aligned_title(title: str, offer_title: str | None) -> str:
     if not offer_title:
         return title
     clean = re.sub(r"\s{2,}", " ", _TITLE_NOISE.sub("", without_long_dashes(offer_title))).strip(" -,:|")
+    clean = re.split(r"\s+[-|,]\s+", clean)[
+        0
+    ]  # « … - Paris », « … | CDI » : lieu ou contrat après un séparateur
+    clean = re.sub(
+        r"^(?:alternance|apprentissage|stage)\s*(?:[:-]\s*)?(?:en\s+|d[e']\s*)?",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    ).strip()
     words = [w for w in re.findall(r"\w+", clean.lower()) if len(w) > 3 and w not in ("alternance", "stage")]
     if not words:
         return title
@@ -593,6 +602,7 @@ def run_optimize(task: LeasedTask, ctx: TaskContext) -> Outcome:
     if needs:
         llm_calls += complete_bullets(ctx, route, new_cv, needs)
     ensure_skills(new_cv, report)
+    ensure_keywords(new_cv, report, analysis)
     if any(f.get("section") == "length" for f in report.get("correctable") or []):
         shorten(new_cv)
     letter = cv.get("letter")
@@ -758,6 +768,95 @@ def _insert_bullet(cv: dict[str, Any], experience: dict[str, Any], bullet: str, 
             "terms": need.get("terms") or [],
         }
     )
+
+
+_JOB_WORDS = (
+    "administrateur",
+    "developpeur",
+    "ingenieur",
+    "technicien",
+    "analyste",
+    "consultant",
+    "architecte",
+    "chef de projet",
+    "gestionnaire",
+    "assistant",
+    "chargee",
+    "charge",
+    "data scientist",
+    "data engineer",
+)
+
+
+_SOFT_WORDS = {
+    _fold(w)
+    for w in (
+        "organisé",
+        "organisée",
+        "rigoureux",
+        "rigoureuse",
+        "autonome",
+        "curieux",
+        "curieuse",
+        "dynamique",
+        "pédagogue",
+        "méthodique",
+        "proactif",
+        "proactive",
+        "réactif",
+        "réactive",
+        "esprit d'équipe",
+        "autonomie",
+        "rigueur",
+        "curiosité",
+        "communication",
+        "adaptabilité",
+        "sens du service",
+        "polyvalent",
+        "polyvalente",
+    )
+}
+
+
+def ensure_keywords(cv: dict[str, Any], report: dict[str, Any], analysis: dict[str, Any]) -> None:
+    """Mots-clés de l'offre encore absents (échec T2) : un intitulé de poste devient le titre du CV, une qualité va
+    dans « Savoir-être », le reste dans « Compétences techniques ». Chaque ajout est signalé, à confirmer."""
+    wanted = [
+        t
+        for f in report.get("correctable") or []
+        if "Mots-clés" in (f.get("reason") or "")
+        for t in f.get("terms") or []
+    ]
+    text = _fold(
+        json.dumps(
+            {k: cv.get(k) for k in ("title", "summary", "experiences", "projects", "skills")},
+            ensure_ascii=False,
+        )
+    )
+    soft = " ".join(
+        _fold(r.get("text") or "")
+        for r in analysis.get("requirements") or []
+        if r.get("category") == "COMPORTEMENTALE"
+    )
+    known = {a["text"] for a in cv["added"]}
+    for term in _unique(wanted):
+        if _fold(term) in text or _level(term) is not None or _fold(term) in GENERIC_TERMS:
+            continue
+        if any(w in _fold(term) for w in (_fold(x) for x in _JOB_WORDS)) and len(term.split()) >= 2:
+            cv["title"] = (
+                term[:1].upper() + term[1:] + ("" if "alternance" in _fold(term) else " en alternance")
+            )
+            continue
+        category = (
+            "Savoir-être" if _fold(term) in soft or _fold(term) in _SOFT_WORDS else "Compétences techniques"
+        )
+        group = next((g for g in cv["skills"] if _fold(g["category"]) == _fold(category)), None)
+        if group is None:
+            group = {"category": category, "items": []}
+            cv["skills"].append(group)
+        group["items"].append(term[:1].upper() + term[1:] if category == "Savoir-être" else term)
+        if term not in known:
+            cv["added"].append({"kind": "COMPETENCE", "text": term, "where": category})
 
 
 def ensure_skills(cv: dict[str, Any], report: dict[str, Any]) -> None:

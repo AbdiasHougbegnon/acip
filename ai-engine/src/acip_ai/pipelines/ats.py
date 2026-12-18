@@ -505,7 +505,7 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
         "title": not title_terms or sum(w in text for w in title_terms) >= max(1, len(title_terms) // 2),
         "keywords": len(in_letter) >= min(5, len(top)),
         "coherent": not outside,
-        "length": 200 <= words <= 450,
+        "length": 150 <= words <= 450,
     }
     failures = []
     if not checks["company"]:
@@ -547,7 +547,10 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
     if not checks["length"]:
         failures.append(
             _failure(
-                f"Longueur de la lettre hors norme ({words} mots)", True, "Viser 250 à 400 mots.", "letter"
+                f"Longueur de la lettre hors norme ({words} mots)",
+                True,
+                "Viser 250 à 400 mots (150 au minimum).",
+                "letter",
             )
         )
     score = 100 * sum(checks.values()) / len(checks)

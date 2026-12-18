@@ -1,9 +1,9 @@
 import { DatePipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core'
 
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser'
 
-import { OffersApi, type Condition, type CvVersion, type Level, type OfferDetail, type OfferSummary } from '../core/offers-api'
+import { OffersApi, type Condition, type CvVersion, type Level, type OfferDetail, type OfferSummary, type PrepGroup, type Prerequisite, type Prerequisites } from '../core/offers-api'
 import { errorMessage } from '../core/profile-api'
 
 type ImportMode = 'text' | 'url' | 'file'
@@ -61,6 +61,12 @@ export class OffersPage {
 
   protected readonly cvs = signal<CvVersion[]>([])
   protected readonly cvSelected = signal<CvVersion | null>(null)
+  protected readonly prep = signal<Prerequisites | null>(null)
+  protected readonly prepGroups: { id: PrepGroup; label: string }[] = [
+    { id: 'IMPERATIF', label: 'À maîtriser impérativement' },
+    { id: 'APPROFONDIR', label: 'À approfondir' },
+    { id: 'COMPLEMENTAIRE', label: 'Connaissances complémentaires' },
+  ]
   protected readonly cvPhoto = signal(true)
   protected readonly cvBusy = signal(false)
   protected readonly cvPreview = computed<SafeResourceUrl | null>(() => {
@@ -76,9 +82,15 @@ export class OffersPage {
 
   private poll: ReturnType<typeof setInterval> | null = null
 
+  /** ?offre=<id> : ouvre directement la fiche (lien depuis une candidature ou une notification). */
+  readonly offre = input<string>()
+
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stopPolling())
-    void this.refresh()
+    void this.refresh().then(() => {
+      const wanted = this.offers().find((o) => o.id === this.offre())
+      if (wanted) void this.open(wanted)
+    })
   }
 
   protected async refresh(): Promise<void> {
@@ -190,6 +202,21 @@ export class OffersPage {
     this.cvs.set(versions)
     const current = this.cvSelected()
     this.cvSelected.set(versions.find((v) => v.id === current?.id) ?? versions[0] ?? null)
+    this.prep.set(await this.api.prerequisites(offer.offer.id).catch(() => null))
+  }
+
+  protected prepItems(group: PrepGroup): Prerequisite[] {
+    return this.prep()?.items.filter((i) => i.group === group) ?? []
+  }
+
+  protected async togglePrep(item: Prerequisite, done: boolean): Promise<void> {
+    const offer = this.selected()
+    if (!offer) return
+    try {
+      this.prep.set(await this.api.markPrerequisite(offer.offer.id, item.key, done))
+    } catch (error) {
+      this.message.set({ kind: 'error', text: errorMessage(error) })
+    }
   }
 
   protected async generateCv(): Promise<void> {
@@ -229,6 +256,11 @@ export class OffersPage {
   protected cvFile(format: 'pdf' | 'docx', photo: boolean): string {
     const cv = this.cvSelected()
     return cv ? this.api.cvFile(cv.id, format, photo) : '#'
+  }
+
+  protected reportFile(): string {
+    const cv = this.cvSelected()
+    return cv ? this.api.reportFile(cv.id) : '#'
   }
 
   protected letterFile(format: 'pdf' | 'docx'): string {

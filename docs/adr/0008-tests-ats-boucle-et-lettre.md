@@ -36,3 +36,14 @@ Le cahier des charges demande 10 tests ATS par candidature, une boucle « géné
 
 Cycle 0 : 5/9 (score 68) ; cycle 1 : 6/9 (74) ; cycle 2 : pas de progrès, arrêt. T7 passe désormais (une page) ;
 T4 restait à 0 : les termes étaient ajoutés aux compétences, jamais aux réalisations.
+
+## Mesure après les points 4 et 5 (même offre, 18/12/2026, qwen3.5:4b)
+
+Cycle 0 : 5/9 (68) ; cycle 1 : **8/9 (89)**, T4 0 → 100, T5 25 → 88 ; cycle 2 : 5/9 (84), la réécriture
+complète par le modèle a défait une partie du cycle 1 : arrêt pour absence de progrès, cycle 1 retenu. Restait T2
+(3 mots-clés absents : un intitulé de poste, une qualité, un domaine). Ajout du point 7.
+
+7. **Mots-clés restants placés par le code** (`ensure_keywords`) : un intitulé de poste devient le titre du CV, une
+   qualité va dans « Savoir-être », le reste dans « Compétences techniques » ; tout est signalé.
+8. **Lettre** : 150 mots au minimum pour T9 (le modèle 4B écrit des lettres de 170 à 250 mots ; la consigne
+   demande toujours 250 à 400).

@@ -10,6 +10,7 @@ import dev.acip.cv.application.CvService.CvVersion;
 import dev.acip.cv.render.CvDocxRenderer;
 import dev.acip.cv.render.CvPdfRenderer;
 import dev.acip.cv.render.LetterLines;
+import dev.acip.cv.render.ReportLines;
 import dev.acip.offers.application.OfferService;
 import dev.acip.profile.application.ProfileDocumentService;
 import dev.acip.profile.application.ProfileExceptions;
@@ -100,6 +101,22 @@ class CvController {
 		byte[] body = this.docx.render(LetterLines.of(cv.cv().path("letter")), null, false, letterTitle(cv));
 		return file(body, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 				filename(cv, "LM", true, "docx"), true);
+	}
+
+	@GetMapping("/api/v1/cv/{id}/report/pdf")
+	ResponseEntity<byte[]> report(@PathVariable UUID id) {
+		CvVersion cv = this.cvs.get(id);
+		if (cv.report() == null) {
+			throw new CvService.CvException("Les tests ATS de cette version ne sont pas terminés.");
+		}
+		var offer = this.offers.get(cv.offerId());
+		String label = String.join(" | ", java.util.stream.Stream.of(offer.title(), offer.company())
+			.filter(x -> x != null && !x.isBlank())
+			.toList());
+		var cycles = this.cvs.cycles(id).stream().map(c -> new ReportLines.CycleSummary(c.cycle(), c.report())).toList();
+		byte[] body = this.pdf.render(ReportLines.of(label.isBlank() ? "Offre" : label, cv.version(), cv.cv(),
+				cv.report(), cycles, cv.bestCycle()), null, "Rapport ATS");
+		return file(body, "application/pdf", filename(cv, "Rapport-ATS", true, "pdf"), true);
 	}
 
 	private CvVersion withLetter(UUID id) {

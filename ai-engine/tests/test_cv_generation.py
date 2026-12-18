@@ -209,3 +209,34 @@ def test_title_follows_the_offer_title_when_they_share_no_word() -> None:
     assert aligned_title("Administrateur systèmes et réseaux", "Alternance Administrateur Systèmes") == (
         "Administrateur systèmes et réseaux"
     ), "titre déjà aligné : gardé"
+
+
+def test_offer_title_noise_is_removed_and_missing_keywords_are_placed() -> None:
+    from acip_ai.crews.cv_generation import aligned_title, ensure_keywords
+
+    assert aligned_title("Ingénieur IA", "Alternance Administrateur Systèmes - Paris") == (
+        "Administrateur Systèmes en alternance"
+    )
+    cv = {
+        "title": "Administrateur Systèmes en alternance",
+        "summary": "",
+        "experiences": [],
+        "projects": [],
+        "skills": [{"category": "Systèmes", "items": ["Linux"]}],
+        "added": [],
+    }
+    report = {
+        "correctable": [
+            {
+                "reason": "Mots-clés de l'offre absents du CV",
+                "terms": ["cybersécurité", "Administrateur systèmes et réseaux", "organisé", "Linux"],
+            }
+        ]
+    }
+    analysis = {"requirements": [{"text": "Être organisé et rigoureux", "category": "COMPORTEMENTALE"}]}
+    ensure_keywords(cv, report, analysis)
+    assert cv["title"] == "Administrateur systèmes et réseaux en alternance"
+    groups = {g["category"]: g["items"] for g in cv["skills"]}
+    assert groups["Savoir-être"] == ["Organisé"]
+    assert groups["Compétences techniques"] == ["cybersécurité"]
+    assert {a["text"] for a in cv["added"]} == {"cybersécurité", "organisé"}

@@ -44,6 +44,7 @@ class CvApiTests {
 
 	@BeforeEach
 	void clean() {
+		this.jdbc.sql("DELETE FROM prep_progress").update();
 		this.jdbc.sql("DELETE FROM cv_version").update();
 		this.jdbc.sql("DELETE FROM offer_match").update();
 		this.jdbc.sql("DELETE FROM job_offer").update();
@@ -159,6 +160,9 @@ class CvApiTests {
 		assertThat(cast(done.get("cv")).get("title")).isEqualTo("Administrateur systèmes et réseaux, Kubernetes");
 		List<?> cycles = this.json.readValue(client().get().uri("/api/v1/cv/" + id + "/cycles").retrieve().body(String.class), List.class);
 		assertThat(cycles).hasSize(2);
+		ResponseEntity<byte[]> report = client().get().uri("/api/v1/cv/" + id + "/report/pdf").retrieve().toEntity(byte[].class);
+		assertThat(report.getStatusCode().value()).isEqualTo(200);
+		assertThat(report.getHeaders().getContentDisposition().getFilename()).startsWith("Rapport-ATS_Alex_Demo");
 	}
 
 	private Map<String, Object> advance(String id) {
@@ -186,6 +190,38 @@ class CvApiTests {
 		ResponseEntity<String> refused = client().post().uri("/api/v1/offers/" + offerId + "/cv").retrieve().toEntity(String.class);
 		assertThat(refused.getStatusCode().value()).isEqualTo(422);
 		assertThat(refused.getBody()).contains("pas encore analysée");
+	}
+
+	@Test
+	void prerequisitesPutWhatTheCvClaimsFirstAndKeepTheRevisionProgress() {
+		String offerId = readyOffer();
+		String id = (String) read(client().post().uri("/api/v1/offers/" + offerId + "/cv").retrieve().body(String.class)).get("id");
+		AiTask generation = this.tasks.lease("w", List.of("cv.generate")).orElseThrow();
+		Map<String, Object> cv = new java.util.HashMap<>(this.json.readValue(CvRenderTests.CV, Map.class));
+		cv.put("added", List.of(Map.of("kind", "COMPETENCE", "text", "Kubernetes", "where", "Compétences")));
+		this.tasks.complete(generation.id(), generation.leaseToken(), Map.of("cv", cv, "plan", Map.of()),
+				new RunMetadata("qwen3.5:4b", null, "cv-generate.v4", null, 1000L, null, null));
+		advance(id);
+		AiTask evaluation = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		this.tasks.complete(evaluation.id(), evaluation.leaseToken(), Map.of("report", report(10, 10, List.of())),
+				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
+		assertThat(advance(id).get("status")).isEqualTo("READY");
+
+		Map<String, Object> prep = read(client().get().uri("/api/v1/offers/" + offerId + "/prerequisites").retrieve().body(String.class));
+		List<Map<String, Object>> items = (List<Map<String, Object>>) prep.get("items");
+		assertThat(items).isNotEmpty();
+		assertThat(items.get(0)).containsEntry("name", "Kubernetes").containsEntry("group", "IMPERATIF")
+			.containsEntry("priority", "Élevée");
+		assertThat((String) items.get(0).get("candidateLevel")).contains("pas encore prouvé");
+		assertThat(prep.get("progress")).isEqualTo(0);
+
+		Map<String, Object> marked = read(client().put().uri("/api/v1/offers/" + offerId + "/prerequisites")
+			.contentType(MediaType.APPLICATION_JSON)
+			.body(Map.of("key", items.get(0).get("key"), "done", true))
+			.retrieve()
+			.body(String.class));
+		assertThat(marked.get("done")).isEqualTo(1);
+		assertThat((Integer) marked.get("progress")).isPositive();
 	}
 
 	/** Profil enregistré, offre analysée, comparaison terminée : prêt pour un CV. */
