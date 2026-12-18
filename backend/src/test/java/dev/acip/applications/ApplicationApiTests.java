@@ -28,7 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
-		properties = { "acip.approval.interval-ms=3600000", "acip.cv.advance-interval-ms=3600000" })
+		properties = { "acip.approval.interval-ms=3600000", "acip.cv.advance-interval-ms=3600000",
+				"acip.internal.token=jeton-de-test" })
 class ApplicationApiTests {
 
 	@Value("${local.server.port}")
@@ -43,10 +44,15 @@ class ApplicationApiTests {
 	@Autowired
 	JsonMapper json;
 
+	@Autowired
+	dev.acip.aitasks.application.AiTaskService tasks;
+
 	@BeforeEach
 	void clean() {
 		this.jdbc.sql("DELETE FROM notification").update();
 		this.jdbc.sql("DELETE FROM application").update();
+		this.jdbc.sql("DELETE FROM agent_run WHERE task_id IN (SELECT id FROM ai_task WHERE type = 'application.submit')").update();
+		this.jdbc.sql("DELETE FROM ai_task WHERE type = 'application.submit'").update();
 		this.jdbc.sql("DELETE FROM prep_progress").update();
 		this.jdbc.sql("DELETE FROM cv_version").update();
 		this.jdbc.sql("DELETE FROM offer_match").update();
@@ -134,11 +140,48 @@ class ApplicationApiTests {
 		assertThat(interview.get("status")).isEqualTo("INTERVIEW");
 		List<Map<String, Object>> events = this.json.readValue(client().get().uri("/api/v1/applications/" + id + "/events").retrieve().body(String.class), List.class);
 		assertThat(events.stream().map(e -> (String) e.get("type")).toList())
-			.containsExactly("APPROVAL_REQUESTED", "APPLICATION_APPROVED", "APPLICATION_SUBMITTED", "INTERVIEW_DETECTED");
+			.containsExactly("APPROVAL_REQUESTED", "APPLICATION_APPROVED", "SUBMISSION_STARTED", "APPLICATION_SUBMITTED",
+					"INTERVIEW_DETECTED");
 
 		Map<String, Object> dashboard = read(client().get().uri("/api/v1/dashboard").retrieve().body(String.class));
 		assertThat(dashboard).containsEntry("offers", 1).containsEntry("apprenticeships", 1).containsEntry("submitted", 1)
 			.containsEntry("interviews", 1);
+	}
+
+	@Test
+	void approvalStartsTheChromeSubmissionAndOnlyAConfirmationMarksItSent() {
+		readyCv("READY");
+		this.applications.tick();
+		String id = (String) list().get(0).get("id");
+		Map<String, Object> approved = read(post(id, "approve", Map.of()).getBody());
+		assertThat(approved.get("submissionState")).isEqualTo("QUEUED");
+
+		var task = this.tasks.lease("w", List.of("application.submit")).orElseThrow();
+		Map<String, Object> payload = this.tasks.readJson(task.payloadJson());
+		assertThat(payload).containsEntry("url", "https://exemple.org/offre").containsEntry("clickSubmit", true)
+			.containsEntry("acceptConsent", false);
+		String cvPath = (String) cast(payload.get("files")).get("cv");
+		ResponseEntity<byte[]> pdf = RestClient.create("http://127.0.0.1:" + this.port).get().uri(cvPath)
+			.header("X-Acip-Worker-Token", "jeton-de-test").retrieve().toEntity(byte[].class);
+		assertThat(new String(pdf.getBody(), 0, 5)).as("CV figé servi au worker").isEqualTo("%PDF-");
+
+		this.tasks.complete(task.id(), task.leaseToken(), Map.of("status", "NEEDS_USER", "reason", "CAPTCHA : à faire par toi."),
+				new dev.acip.aitasks.domain.RunMetadata("chrome", null, "submit.v1", null, 1000L, null, null));
+		this.applications.tick();
+		Map<String, Object> waiting = read(client().get().uri("/api/v1/applications/" + id).retrieve().body(String.class));
+		assertThat(waiting.get("status")).as("pas de confirmation : pas envoyée").isEqualTo("APPROVED");
+		assertThat(waiting.get("submissionState")).isEqualTo("NEEDS_USER");
+		assertThat(count("SELECT count(*) FROM notification WHERE type = 'SUBMISSION_NEEDS_USER'")).isEqualTo(1);
+
+		post(id, "submit", Map.of());
+		var retry = this.tasks.lease("w", List.of("application.submit")).orElseThrow();
+		this.tasks.complete(retry.id(), retry.leaseToken(), Map.of("status", "SUBMITTED", "confirmation", "Merci pour votre candidature"),
+				new dev.acip.aitasks.domain.RunMetadata("chrome", null, "submit.v1", null, 1000L, null, null));
+		this.applications.tick();
+		Map<String, Object> sent = read(client().get().uri("/api/v1/applications/" + id).retrieve().body(String.class));
+		assertThat(sent.get("status")).isEqualTo("SUBMITTED");
+		assertThat(sent.get("submissionChannel")).isEqualTo("CHROME");
+		assertThat((String) sent.get("submissionProof")).contains("Merci pour votre candidature");
 	}
 
 	private ResponseEntity<String> post(String id, String action, Map<String, Object> body) {

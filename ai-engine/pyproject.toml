@@ -10,6 +10,7 @@ dependencies = [
     "pydantic-settings>=2.10",
     "psutil>=7.0",
     "crewai>=1.15",
+    "playwright>=1.66.0",
 ]
 
 [project.scripts]

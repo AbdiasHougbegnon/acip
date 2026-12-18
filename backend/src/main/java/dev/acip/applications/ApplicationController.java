@@ -70,6 +70,11 @@ class ApplicationController {
 		return this.applications.requestCorrection(id, note(decision));
 	}
 
+	@PostMapping("/{id}/submit")
+	Application submit(@PathVariable UUID id) {
+		return this.applications.startSubmission(id);
+	}
+
 	@PostMapping("/{id}/submitted")
 	Application submitted(@PathVariable UUID id, @RequestBody(required = false) Submission submission) {
 		return this.applications.submitted(id, submission == null ? null : submission.channel(),

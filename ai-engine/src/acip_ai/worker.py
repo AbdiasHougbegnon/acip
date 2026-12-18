@@ -111,6 +111,7 @@ class Worker:
             guard=self.guard,
             routes={r.role: r for r in self.backend.model_routes()},
             report_benchmarks=self.backend.report_benchmarks,
+            download=self.backend.download,
         )
         with Heartbeat(self.backend, task.id, task.lease_token, self.settings.heartbeat_interval_s) as beat:
             try:

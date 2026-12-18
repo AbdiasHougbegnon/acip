@@ -33,6 +33,7 @@ class TaskContext:
     guard: MemoryGuard
     routes: dict[str, ModelRoute]
     report_benchmarks: Any = None
+    download: Any = None
 
     def route(self, role: str) -> ModelRoute:
         route = self.routes.get(role)

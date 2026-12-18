@@ -43,7 +43,8 @@ public class ApplicationService {
 			Instant reminderSentAt, Instant decidedAt, String decisionNote, JsonNode sentDocuments, Instant submittedAt,
 			String submissionChannel, String submissionProof, String outcome, Instant createdAt, Instant updatedAt,
 			String offerTitle, String offerCompany, String offerUrl, String offerLocation, Integer cvVersion,
-			Integer atsPassed, Integer atsApplicable, Integer fit, String priority) {
+			Integer atsPassed, Integer atsApplicable, Integer fit, String priority, String submissionState,
+			JsonNode submissionReport) {
 	}
 
 	public record Event(UUID id, String type, JsonNode data, Instant createdAt) {
@@ -70,9 +71,28 @@ public class ApplicationService {
 
 	private final Duration reminder;
 
+	private final dev.acip.aitasks.application.AiTaskService tasks;
+
+	private final dev.acip.profile.application.ProfileService profiles;
+
+	private final boolean autoSubmit;
+
+	private final boolean clickSubmit;
+
+	private final boolean acceptConsent;
+
 	public ApplicationService(JdbcClient jdbc, NotificationService notifications, CvService cvs, OfferService offers,
 			JsonMapper json, @Value("${acip.approval.window:35m}") Duration window,
-			@Value("${acip.approval.reminder-before:10m}") Duration reminder) {
+			@Value("${acip.approval.reminder-before:10m}") Duration reminder,
+			dev.acip.aitasks.application.AiTaskService tasks, dev.acip.profile.application.ProfileService profiles,
+			@Value("${acip.submission.auto:true}") boolean autoSubmit,
+			@Value("${acip.submission.click-submit:true}") boolean clickSubmit,
+			@Value("${acip.submission.accept-consent:false}") boolean acceptConsent) {
+		this.tasks = tasks;
+		this.profiles = profiles;
+		this.autoSubmit = autoSubmit;
+		this.clickSubmit = clickSubmit;
+		this.acceptConsent = acceptConsent;
 		this.jdbc = jdbc;
 		this.notifications = notifications;
 		this.cvs = cvs;
@@ -113,6 +133,7 @@ public class ApplicationService {
 	public void tick() {
 		openForReadyCvs();
 		remindAndExpire();
+		followSubmissions();
 	}
 
 	/** Une demande d'approbation par CV prêt, pour la dernière version de chaque offre pas encore envoyée. */
@@ -210,7 +231,109 @@ public class ApplicationService {
 			throw new ApplicationException("Cette candidature ne peut plus être approuvée (statut " + app.status() + ").");
 		}
 		event(id, "APPLICATION_APPROVED", note == null ? Map.of() : Map.of("note", note));
+		if (this.autoSubmit && offer.url() != null) {
+			startSubmission(id);
+		}
 		return get(id);
+	}
+
+	/**
+	 * Lance la soumission dans Chrome (tâche application.submit du worker) : ouverture de l'offre, remplissage,
+	 * envoi si rien ne bloque. Relançable tant que la candidature est approuvée et pas encore envoyée.
+	 */
+	@Transactional
+	public Application startSubmission(UUID id) {
+		Application app = get(id);
+		if (app.status() != Status.APPROVED) {
+			throw new ApplicationException("Seule une candidature approuvée et pas encore envoyée peut être soumise.");
+		}
+		if (app.offerUrl() == null) {
+			throw new ApplicationException("Cette offre n'a pas d'adresse web : envoi à faire à la main.");
+		}
+		var identity = this.json.valueToTree(this.profiles.get().data()).path("identity");
+		Map<String, Object> values = new java.util.LinkedHashMap<>();
+		for (String k : List.of("firstName", "lastName", "email", "phone", "address", "city", "postalCode", "linkedin",
+				"github", "portfolio")) {
+			if (identity.path(k).isString()) {
+				values.put(k, identity.path(k).asString(""));
+			}
+		}
+		JsonNode letter = app.sentDocuments() == null ? null : app.sentDocuments().path("letter");
+		if (letter != null && letter.path("body").isString()) {
+			values.put("letter", letter.path("body").asString(""));
+		}
+		Map<String, Object> files = new java.util.LinkedHashMap<>();
+		files.put("cv", "/internal/applications/" + id + "/cv.pdf");
+		if (letter != null && letter.isObject()) {
+			files.put("letter", "/internal/applications/" + id + "/letter.pdf");
+		}
+		long attempt = this.jdbc.sql("SELECT count(*) FROM application_event WHERE application_id = :id AND type = 'SUBMISSION_STARTED'")
+			.param("id", id)
+			.query(Long.class)
+			.single();
+		var task = this.tasks.enqueue("application.submit", Map.of("applicationId", id.toString(), "url", app.offerUrl(),
+				"values", values, "files", files, "clickSubmit", this.clickSubmit, "acceptConsent", this.acceptConsent),
+				9, "submit-" + id + "-" + attempt).task();
+		this.jdbc.sql("""
+				UPDATE application SET submission_task_id = :task, submission_state = 'QUEUED', submission_report = NULL,
+				    updated_at = now() WHERE id = :id""")
+			.param("task", task.id())
+			.param("id", id)
+			.update();
+		event(id, "SUBMISSION_STARTED", Map.of("clickSubmit", this.clickSubmit));
+		return get(id);
+	}
+
+	/** Suit les soumissions en cours : « envoyée » seulement si Chrome a vu une confirmation. */
+	@Transactional
+	public void followSubmissions() {
+		List<Map<String, Object>> pending = this.jdbc.sql("""
+				SELECT a.id, a.submission_task_id FROM application a
+				WHERE a.submission_state = 'QUEUED' AND a.status = 'APPROVED'""")
+			.query()
+			.listOfRows();
+		for (Map<String, Object> row : pending) {
+			UUID id = (UUID) row.get("id");
+			var task = this.tasks.get((UUID) row.get("submission_task_id"));
+			if (task.status() == dev.acip.aitasks.domain.AiTaskStatus.DEAD) {
+				report(id, "FAILED", Map.of("reason", String.valueOf(task.lastError())));
+				Application app = get(id);
+				this.notifications.notify("SUBMISSION_FAILED", "Envoi automatique impossible : " + label(app),
+						"Termine la candidature à la main (documents figés dans la fiche). " + task.lastError(),
+						"/candidatures/" + id, "submit-failed-" + task.id());
+				this.tasks.cancelAndScrub(task.id(), null);
+				continue;
+			}
+			if (task.status() != dev.acip.aitasks.domain.AiTaskStatus.DONE) {
+				continue;
+			}
+			JsonNode result = this.json.readTree(task.resultJson());
+			if ("SUBMITTED".equals(result.path("status").asString(""))) {
+				report(id, "DONE", this.json.convertValue(result, Map.class));
+				String proof = "Chrome : " + result.path("confirmation").asString("confirmation reçue")
+						+ (result.path("screenshot").isString() ? " (capture : " + result.path("screenshot").asString("") + ")" : "");
+				submitted(id, "CHROME", proof);
+			}
+			else {
+				report(id, "NEEDS_USER", this.json.convertValue(result, Map.class));
+				Application app = get(id);
+				this.notifications.notify("SUBMISSION_NEEDS_USER", "À finir dans Chrome : " + label(app),
+						result.path("reason").asString("Action requise.") + " Ouvre l'offre, termine l'envoi, puis clique « J'ai envoyé ».",
+						"/candidatures/" + id, "submit-user-" + task.id());
+			}
+			this.tasks.cancelAndScrub(task.id(), null);
+		}
+	}
+
+	private void report(UUID id, String state, Map<?, ?> report) {
+		this.jdbc.sql("""
+				UPDATE application SET submission_state = :state, submission_report = CAST(:report AS jsonb), updated_at = now()
+				WHERE id = :id""")
+			.param("state", state)
+			.param("report", this.json.writeValueAsString(report))
+			.param("id", id)
+			.update();
+		event(id, "SUBMISSION_" + state, Map.of());
 	}
 
 	@Transactional
@@ -321,7 +444,8 @@ public class ApplicationService {
 			SELECT a.id, a.offer_id, a.cv_version_id, a.status, a.approval_deadline, a.reminder_sent_at, a.decided_at,
 			       a.decision_note, a.sent_documents::text AS sent_documents, a.submitted_at, a.submission_channel,
 			       a.submission_proof, a.outcome, a.created_at, a.updated_at,
-			       o.title, o.company, o.url, o.location, v.version, v.ats_passed, v.ats_applicable, m.fit, m.priority
+			       o.title, o.company, o.url, o.location, v.version, v.ats_passed, v.ats_applicable, m.fit, m.priority,
+			       a.submission_state, a.submission_report::text AS submission_report
 			FROM application a
 			JOIN job_offer o ON o.id = a.offer_id
 			JOIN cv_version v ON v.id = a.cv_version_id
@@ -337,7 +461,8 @@ public class ApplicationService {
 				rs.getString("outcome"), instant(rs, "created_at"), instant(rs, "updated_at"), rs.getString("title"),
 				rs.getString("company"), rs.getString("url"), rs.getString("location"), (Integer) rs.getObject("version"),
 				(Integer) rs.getObject("ats_passed"), (Integer) rs.getObject("ats_applicable"),
-				(Integer) rs.getObject("fit"), rs.getString("priority"));
+				(Integer) rs.getObject("fit"), rs.getString("priority"), rs.getString("submission_state"),
+				rs.getString("submission_report") == null ? null : this.json.readTree(rs.getString("submission_report")));
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {

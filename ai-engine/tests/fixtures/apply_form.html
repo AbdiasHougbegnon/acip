@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Postuler | Exemple SA</title></head>
+<body>
+<h1>Administrateur systèmes en alternance</h1>
+<form id="f" onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Merci pour votre candidature, elle a bien été reçue.</p>';">
+  <label for="fn">Prénom *</label><input id="fn" name="firstname" required>
+  <label for="ln">Nom *</label><input id="ln" name="lastname" required>
+  <label for="em">Adresse e-mail *</label><input id="em" type="email" required>
+  <label for="ph">Téléphone</label><input id="ph" type="tel">
+  <label for="cv">Votre CV (PDF) *</label><input id="cv" type="file" required>
+  <label for="lm">Lettre de motivation</label><input id="lm" type="file">
+  <label for="msg">Message au recruteur</label><textarea id="msg"></textarea>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+</body></html>

@@ -74,3 +74,10 @@ acip:
   autopilot:
     enabled: ${ACIP_AUTOPILOT:true}
     priorities: HAUTE,MOYENNE
+  submission:
+    # Après « Valider » : ouverture de l'offre dans Chrome et remplissage du formulaire par le worker.
+    auto: ${ACIP_SUBMIT_AUTO:true}
+    # Clic final sur « Envoyer » quand rien ne bloque (CAPTCHA, connexion, champ inconnu : jamais forcés).
+    click-submit: ${ACIP_SUBMIT_CLICK:true}
+    # Cocher seul une case de consentement obligatoire (RGPD, conditions). Désactivé : la case reste pour toi.
+    accept-consent: ${ACIP_SUBMIT_ACCEPT_CONSENT:false}

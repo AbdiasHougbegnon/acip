@@ -10,7 +10,7 @@ const POLL_MS = 10000
 
 /**
  * Candidatures : demandes d'approbation (compte à rebours de 35 min), décisions, envoi déclaré, réponses, historique.
- * « Valider » approuve le dossier (documents figés) puis ouvre l'offre dans un nouvel onglet pour l'envoi.
+ * « Valider » approuve le dossier (documents figés) ; le worker l'envoie ensuite dans Chrome si rien ne bloque.
  */
 @Component({
   selector: 'app-applications-page',
@@ -66,12 +66,18 @@ const POLL_MS = 10000
         <label class="field">Note (facultative)<input type="text" [value]="note()" (input)="note.set($any($event.target).value)" /></label>
         <div class="row-actions">
           @if (canDecide(a)) {
-            <button type="button" class="primary" [disabled]="busy()" (click)="validate(a)">Valider et ouvrir l'offre</button>
+            <button type="button" class="primary" [disabled]="busy()" (click)="validate(a)">Valider</button>
             @if (a.status === 'PENDING_APPROVAL') { <button type="button" [disabled]="busy()" (click)="act(a, 'hold')">Mettre en attente</button> }
             <button type="button" [disabled]="busy()" (click)="act(a, 'correction')">Demander une correction</button>
             <button type="button" [disabled]="busy()" (click)="act(a, 'reject')">Refuser</button>
           }
           @if (a.status === 'APPROVED') {
+            @switch (a.submissionState) {
+              @case ('QUEUED') { <p class="status pending">Envoi en cours dans Chrome (profil ACIP) : ouverture de l'offre, remplissage, envoi si rien ne bloque.</p> }
+              @case ('NEEDS_USER') { <p class="status pending">À finir par toi : {{ a.submissionReport?.reason }} @if (a.submissionReport?.filled?.length) { (déjà rempli : {{ a.submissionReport?.filled?.join(', ') }}) }</p> }
+              @case ('FAILED') { <p class="status failed">Envoi automatique impossible : {{ a.submissionReport?.reason }}</p> }
+            }
+            @if (a.submissionState !== 'QUEUED' && a.offerUrl) { <button type="button" [disabled]="busy()" (click)="submitInChrome(a)">Relancer l'envoi dans Chrome</button> }
             @if (a.offerUrl) { <a [href]="a.offerUrl" target="_blank" rel="noopener noreferrer">Ouvrir l'offre</a> }
             <label class="field">Preuve d'envoi<input type="text" placeholder="Accusé de réception, numéro…" [value]="proof()" (input)="proof.set($any($event.target).value)" /></label>
             <button type="button" class="primary" [disabled]="busy()" (click)="submitted(a)">J'ai envoyé la candidature</button>
@@ -151,17 +157,21 @@ export class ApplicationsPage {
     return `${m} min ${String(s).padStart(2, '0')} s`
   }
 
-  /** « Valider » : approuve (documents figés) puis ouvre l'offre pour l'envoi. */
-  protected async validate(a: Application): Promise<void> {
-    const tab = a.offerUrl ? window.open('about:blank', '_blank') : null
-    const done = await this.run(() => this.api.act(a.id, 'approve', this.note()), 'Candidature approuvée : documents figés.')
-    if (done && tab && a.offerUrl) tab.location.href = a.offerUrl
-    else tab?.close()
+  /** « Valider » : approuve (documents figés) ; le worker ouvre alors l'offre dans Chrome et remplit le formulaire. */
+  protected validate(a: Application): Promise<boolean> {
+    return this.run(
+      () => this.api.act(a.id, 'approve', this.note()),
+      "Candidature approuvée : documents figés. Chrome s'ouvre sur l'offre et le formulaire est rempli.",
+    )
   }
 
   protected act(a: Application, action: 'reject' | 'hold' | 'correction'): Promise<boolean> {
     const texts = { reject: 'Candidature refusée.', hold: 'Mise en attente : le délai est suspendu.', correction: 'Correction demandée : une nouvelle version du dossier est en cours.' }
     return this.run(() => this.api.act(a.id, action, this.note()), texts[action])
+  }
+
+  protected submitInChrome(a: Application): Promise<boolean> {
+    return this.run(() => this.api.submitInChrome(a.id), 'Envoi relancé dans Chrome.')
   }
 
   protected submitted(a: Application): Promise<boolean> {

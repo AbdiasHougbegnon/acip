@@ -75,6 +75,15 @@ class BackendClient:
         ).to_json()
         self._post(f"/internal/ai-tasks/{task_id}/release", body)
 
+    def download(self, path: str) -> bytes:
+        """Fichier interne (documents figés d'une candidature), avec le jeton du worker."""
+        try:
+            response = self._http.get(path, timeout=60.0)
+        except httpx.TransportError as exc:
+            raise BackendUnavailable(str(exc)) from exc
+        response.raise_for_status()
+        return response.content
+
     def model_routes(self) -> list[ModelRoute]:
         try:
             response = self._http.get("/internal/model-routes")

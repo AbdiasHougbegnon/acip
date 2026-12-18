@@ -37,6 +37,8 @@ export type Application = {
   atsApplicable: number | null
   fit: number | null
   priority: string | null
+  submissionState: 'QUEUED' | 'NEEDS_USER' | 'FAILED' | 'DONE' | null
+  submissionReport: { status?: string; reason?: string; filled?: string[]; confirmation?: string; screenshot?: string } | null
 }
 
 export type ApplicationEvent = { id: string; type: string; data: Record<string, unknown>; createdAt: string }
@@ -96,6 +98,10 @@ export class ApplicationsApi {
 
   act(id: string, action: 'approve' | 'reject' | 'hold' | 'correction', note?: string): Promise<Application> {
     return firstValueFrom(this.http.post<Application>(`${this.base}/${id}/${action}`, { note: note ?? null }))
+  }
+
+  submitInChrome(id: string): Promise<Application> {
+    return firstValueFrom(this.http.post<Application>(`${this.base}/${id}/submit`, null))
   }
 
   submitted(id: string, channel: string, proof: string): Promise<Application> {
