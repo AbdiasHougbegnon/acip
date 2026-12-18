@@ -23,7 +23,7 @@ from pydantic.alias_generators import to_camel
 from ..contracts import LeasedTask
 from ..facts import _level, profile_evidence
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold, _unique, without_long_dashes
+from ..text import _fold, _unique, clean_offer_title, without_long_dashes
 from . import cover_letter
 from .job_intelligence import GENERIC_TERMS, _sum
 from .ollama_llm import OllamaCrewLLM
@@ -184,7 +184,9 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
 
     cv = assemble(profile, analysis, plan, text)
     # Crew 4 : la lettre est écrite à partir du CV assemblé, pour rester cohérente avec lui.
-    letter_text, letter_calls, _ = cover_letter.write(ctx, offer_text, cv)
+    letter_text, letter_calls, _ = cover_letter.write(
+        ctx, offer_text, cv, title=clean_offer_title(analysis.get("title") or "")
+    )
     cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, letter_text)
     calls = lab_calls + plan_llm.calls + write_llm.calls + letter_calls
     if profile.get("synthetic"):
@@ -342,25 +344,11 @@ def assemble(
     return cv
 
 
-_TITLE_NOISE = re.compile(
-    r"\(?\b(?:h\s*/\s*f|f\s*/\s*h|m\s*/\s*f|f\s*/\s*m|h/f/x)\b\)?|\bcdi\b|\bcdd\b", re.IGNORECASE
-)
-
-
 def aligned_title(title: str, offer_title: str | None) -> str:
     """Les ATS comparent le titre du CV à l'intitulé du poste : sans mot commun, on reprend l'intitulé de l'offre."""
     if not offer_title:
         return title
-    clean = re.sub(r"\s{2,}", " ", _TITLE_NOISE.sub("", without_long_dashes(offer_title))).strip(" -,:|")
-    clean = re.split(r"\s+[-|,]\s+", clean)[
-        0
-    ]  # « … - Paris », « … | CDI » : lieu ou contrat après un séparateur
-    clean = re.sub(
-        r"^(?:alternance|apprentissage|stage)\s*(?:[:-]\s*)?(?:en\s+|d[e']\s*)?",
-        "",
-        clean,
-        flags=re.IGNORECASE,
-    ).strip()
+    clean = clean_offer_title(offer_title)
     words = [w for w in re.findall(r"\w+", clean.lower()) if len(w) > 3 and w not in ("alternance", "stage")]
     if not words:
         return title
@@ -641,7 +629,11 @@ def _rewrite_letter(
 ) -> Outcome:
     """Crew 6, volet lettre : réécrit la lettre à partir du CV courant et des échecs de T9."""
     text, letter_calls, model = cover_letter.write(
-        ctx, _offer_brief(analysis), cv, cover_letter.letter_fixes(report)
+        ctx,
+        _offer_brief(analysis),
+        cv,
+        cover_letter.letter_fixes(report),
+        title=clean_offer_title(analysis.get("title") or ""),
     )
     cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, text)
     if cv.get("lab"):

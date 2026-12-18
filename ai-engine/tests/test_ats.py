@@ -357,3 +357,9 @@ def test_optimizer_adds_one_bullet_per_missing_term_group(mock, settings, backen
     assert new_cv["experiences"][0]["bullets"][0] == "Configuration des services DNS et DHCP du site"
     assert any(a["kind"] == "MISSION" and a["terms"] == ["DNS", "DHCP"] for a in new_cv["added"])
     assert new_cv["letter"] == {"body": "x"}
+
+
+def test_t9_compares_the_letter_with_the_cleaned_offer_title() -> None:
+    analysis = {**ANALYSIS, "title": "Alternance Développeur Java - Nanterre H/F"}
+    t9 = by_id(run(analysis=analysis, letter=LETTER))["T9"]
+    assert t9["passed"], t9["failures"]

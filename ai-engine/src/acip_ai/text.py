@@ -41,3 +41,22 @@ def _unique(values: list[str]) -> list[str]:
 def without_long_dashes(value: str) -> str:
     """Aucun tiret long (—) ni demi-cadratin (–) dans un CV (choix de l'utilisateur) : virgule entre deux mots."""
     return re.sub(r"[\u2014\u2013]", "-", re.sub(r"\s*[\u2014\u2013]\s+", ", ", value))
+
+
+_TITLE_NOISE = re.compile(
+    r"\(?\b(?:h\s*/\s*f|f\s*/\s*h|m\s*/\s*f|f\s*/\s*m|h/f/x)\b\)?|\bcdi\b|\bcdd\b", re.IGNORECASE
+)
+
+
+def clean_offer_title(offer_title: str) -> str:
+    """Intitulé d'offre sans le bruit des annonces : « Alternance … - Paris H/F » → « Administrateur Systèmes »."""
+    clean = re.sub(r"\s{2,}", " ", _TITLE_NOISE.sub("", without_long_dashes(offer_title))).strip(" -,:|")
+    clean = re.split(r"\s+[-|,]\s+", clean)[
+        0
+    ]  # « … - Paris », « … | CDI » : lieu ou contrat après un séparateur
+    return re.sub(
+        r"^(?:alternance|apprentissage|stage)\s*(?:[:-]\s*)?(?:en\s+|d[e']\s*)?",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    ).strip()

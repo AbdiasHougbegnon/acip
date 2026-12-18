@@ -18,7 +18,7 @@ from ..contracts import LeasedTask
 from ..crews.job_intelligence import GENERIC_TERMS
 from ..facts import _level
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold
+from ..text import _fold, clean_offer_title
 
 TASK_TYPE = "ats.evaluate"
 PROMPT_VERSION = "ats.v1"
@@ -498,11 +498,11 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
     in_letter = [k for k in top if _fold(k) in text]
     outside = letter_terms_outside_cv(letter, cv, keywords)
     company = analysis.get("company")
-    title = analysis.get("title") or ""
-    title_terms = [w for w in _fold(title).split() if len(w) > 3]
+    title = clean_offer_title(analysis.get("title") or "")
+    title_terms = [w for w in re.findall(r"\w+", title.lower()) if len(w) > 3]
     checks = {
         "company": not company or _fold(company) in text,
-        "title": not title_terms or sum(w in text for w in title_terms) >= max(1, len(title_terms) // 2),
+        "title": not title_terms or sum(_fold(w) in text for w in title_terms) * 2 >= len(title_terms),
         "keywords": len(in_letter) >= min(5, len(top)),
         "coherent": not outside,
         "length": 150 <= words <= 450,
