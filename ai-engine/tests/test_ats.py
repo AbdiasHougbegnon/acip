@@ -363,3 +363,15 @@ def test_t9_compares_the_letter_with_the_cleaned_offer_title() -> None:
     analysis = {**ANALYSIS, "title": "Alternance Développeur Java - Nanterre H/F"}
     t9 = by_id(run(analysis=analysis, letter=LETTER))["T9"]
     assert t9["passed"], t9["failures"]
+
+
+def test_superlatives_in_the_letter_are_a_correctable_t9_failure() -> None:
+    letter = {
+        **LETTER,
+        "checks": [
+            {"level": "ATTENTION", "where": "Lettre", "message": "Superlatif à éviter (« parfaitement »)"}
+        ],
+    }
+    t9 = by_id(run(letter=letter))["T9"]
+    assert not t9["passed"]
+    assert any(f["reason"] == "Superlatifs dans la lettre" and f["correctable"] for f in t9["failures"])

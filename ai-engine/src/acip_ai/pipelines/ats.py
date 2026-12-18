@@ -506,6 +506,7 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
         "keywords": len(in_letter) >= min(5, len(top)),
         "coherent": not outside,
         "length": 150 <= words <= 450,
+        "style": not any("Superlatif" in (c.get("message") or "") for c in letter.get("checks") or []),
     }
     failures = []
     if not checks["company"]:
@@ -553,9 +554,20 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
                 "letter",
             )
         )
+    if not checks["style"]:
+        failures.append(
+            _failure(
+                "Superlatifs dans la lettre",
+                True,
+                "Remplacer « parfaitement », « passionné », « expert »… par des faits.",
+                "letter",
+            )
+        )
     score = 100 * sum(checks.values()) / len(checks)
     if not checks["company"] or not checks["coherent"]:
         score = min(score, 60)  # lettre générique ou incohérente avec le CV : échec, quel que soit le reste
+    if not checks["style"]:
+        score = min(score, 70)  # un recruteur lit la lettre : les superlatifs sont corrigés avant l'envoi
     return _test(
         "T9",
         score,
