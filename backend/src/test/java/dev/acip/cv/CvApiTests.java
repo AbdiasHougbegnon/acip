@@ -224,6 +224,42 @@ class CvApiTests {
 		assertThat((Integer) marked.get("progress")).isPositive();
 	}
 
+	@Autowired
+	dev.acip.applications.ApplicationService applications;
+
+	@Test
+	void aLabVersionUsesTheSyntheticProfileAndIsNeverProposedForSending() {
+		String offerId = readyOffer();
+		String id = (String) read(client().post().uri("/api/v1/offers/" + offerId + "/cv?lab=true").retrieve().body(String.class)).get("id");
+		AiTask generation = this.tasks.lease("w", List.of("cv.generate")).orElseThrow();
+		Map<String, Object> payload = this.tasks.readJson(generation.payloadJson());
+		assertThat(payload).containsEntry("lab", true).doesNotContainKey("profile");
+		Map<String, Object> cv = new java.util.HashMap<>(this.json.readValue(CvRenderTests.CV, Map.class));
+		cv.put("lab", true);
+		Map<String, Object> synthetic = Map.of("synthetic", true, "identity", Map.of("lastName", "Fictif"));
+		this.tasks.complete(generation.id(), generation.leaseToken(),
+				Map.of("cv", cv, "plan", Map.of(), "syntheticProfile", synthetic),
+				new RunMetadata("qwen3.5:4b", null, "cv-generate.v4", null, 1000L, null, null));
+		advance(id);
+		AiTask eval0 = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		this.tasks.complete(eval0.id(), eval0.leaseToken(), Map.of("report", report(8, 10, List.of(Map.of("reason", "x",
+				"correctable", true, "hint", "x", "terms", List.of())))),
+				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
+		advance(id);
+		AiTask optimize = this.tasks.lease("w", List.of("cv.optimize")).orElseThrow();
+		assertThat(cast(this.tasks.readJson(optimize.payloadJson()).get("profile"))).as("profil fictif, pas le réel")
+			.containsEntry("synthetic", true);
+		this.tasks.fail(optimize.id(), optimize.leaseToken(), "arrêt du test", false,
+				new RunMetadata("qwen3.5:4b", null, "cv-optimize.v4", null, 1000L, null, null));
+		Map<String, Object> done = advance(id);
+		assertThat(done.get("status")).isEqualTo("READY");
+		assertThat(done.get("lab")).isEqualTo(true);
+		this.applications.tick();
+		assertThat(this.applications.list(null)).as("une simulation n'est jamais proposée à l'envoi").isEmpty();
+		ResponseEntity<byte[]> pdf = client().get().uri("/api/v1/cv/" + id + "/pdf?photo=false").retrieve().toEntity(byte[].class);
+		assertThat(pdf.getHeaders().getContentDisposition().getFilename()).startsWith("SIMULATION_CV_");
+	}
+
 	/** Profil enregistré, offre analysée, comparaison terminée : prêt pour un CV. */
 	private String readyOffer() {
 		client().put().uri("/api/v1/profile").contentType(MediaType.APPLICATION_JSON)

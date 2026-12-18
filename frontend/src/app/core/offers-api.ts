@@ -170,6 +170,7 @@ export type CvVersion = {
   cv: CvContent | null
   error: string | null
   createdAt: string
+  lab: boolean
 }
 
 @Injectable({ providedIn: 'root' })
@@ -207,8 +208,8 @@ export class OffersApi {
     return firstValueFrom(this.http.get<CvVersion[]>(`${this.base}/${offerId}/cv`))
   }
 
-  generateCv(offerId: string): Promise<CvVersion> {
-    return firstValueFrom(this.http.post<CvVersion>(`${this.base}/${offerId}/cv`, null))
+  generateCv(offerId: string, lab = false): Promise<CvVersion> {
+    return firstValueFrom(this.http.post<CvVersion>(`${this.base}/${offerId}/cv${lab ? '?lab=true' : ''}`, null))
   }
 
   cvFile(cvId: string, format: 'pdf' | 'docx', photo: boolean, download = true): string {

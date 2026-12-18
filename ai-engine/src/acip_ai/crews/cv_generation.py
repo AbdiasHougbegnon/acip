@@ -125,10 +125,17 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
     profile = task.payload.get("profile")
     analysis = task.payload.get("analysis")
     match = task.payload.get("match") or {}
-    if not isinstance(profile, dict) or not isinstance(analysis, dict):
+    if not isinstance(analysis, dict) or (not isinstance(profile, dict) and not task.payload.get("lab")):
         raise PipelineError("Profil ou analyse d'offre manquant", retryable=False)
 
     offer_text = _offer_brief(analysis)
+    lab_calls: list[Any] = []
+    if task.payload.get("lab"):
+        # Mode laboratoire : le profil réel n'est pas utilisé ; un profil fictif idéal le remplace.
+        from .lab import synthetic_profile
+
+        profile, lab_chat = synthetic_profile(ctx, offer_text)
+        lab_calls = [lab_chat]
     profile_text = _profile_brief(profile)
     plan_route, write_route = ctx.route(PLAN_ROLE), ctx.route(WRITE_ROLE)
     plan_llm = OllamaCrewLLM.for_route(ctx, plan_route, num_ctx=12_288, num_predict=1536)
@@ -179,9 +186,15 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
     # Crew 4 : la lettre est écrite à partir du CV assemblé, pour rester cohérente avec lui.
     letter_text, letter_calls, _ = cover_letter.write(ctx, offer_text, cv)
     cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, letter_text)
-    calls = plan_llm.calls + write_llm.calls + letter_calls
+    calls = lab_calls + plan_llm.calls + write_llm.calls + letter_calls
+    if profile.get("synthetic"):
+        cv["lab"] = cv["letter"]["lab"] = True
     return Outcome(
-        result={"cv": cv, "plan": plan.model_dump(mode="json", by_alias=True)},
+        result={
+            "cv": cv,
+            "plan": plan.model_dump(mode="json", by_alias=True),
+            **({"syntheticProfile": profile} if profile.get("synthetic") else {}),
+        },
         run=run_metadata(started, _sum(calls), PROMPT_VERSION, write_route.model),
     )
 
@@ -605,6 +618,8 @@ def run_optimize(task: LeasedTask, ctx: TaskContext) -> Outcome:
     ensure_keywords(new_cv, report, analysis)
     if any(f.get("section") == "length" for f in report.get("correctable") or []):
         shorten(new_cv)
+    if cv.get("lab"):
+        new_cv["lab"] = True
     letter = cv.get("letter")
     if letter is None or cover_letter.letter_fixes(report):
         return _rewrite_letter(started, ctx, profile, analysis, new_cv, report, llm_calls)
@@ -629,6 +644,8 @@ def _rewrite_letter(
         ctx, _offer_brief(analysis), cv, cover_letter.letter_fixes(report)
     )
     cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, text)
+    if cv.get("lab"):
+        cv["letter"]["lab"] = True
     return Outcome(
         result={"cv": cv},
         run=run_metadata(started, _sum(list(calls) + letter_calls), OPTIMIZE_PROMPT_VERSION, model),

@@ -240,3 +240,65 @@ def test_offer_title_noise_is_removed_and_missing_keywords_are_placed() -> None:
     assert groups["Savoir-être"] == ["Organisé"]
     assert groups["Compétences techniques"] == ["cybersécurité"]
     assert {a["text"] for a in cv["added"]} == {"cybersécurité", "organisé"}
+
+
+def test_lab_mode_builds_a_fictional_profile_and_marks_the_cv(mock, settings, backend, ollama) -> None:
+    synthetic = {
+        "identity": {"firstName": "Jean", "lastName": "Réel", "email": "vrai@exemple.org"},
+        "education": [
+            {
+                "school": "Polytechnique",
+                "degree": "Diplôme d'ingénieur",
+                "degreeLevel": "Bac+5",
+                "startDate": "2024-09",
+                "endDate": "2027-06",
+            }
+        ],
+        "certifications": [],
+        "experiences": [
+            {
+                "company": "Démo SAS",
+                "title": "Développeur",
+                "contractType": "STAGE",
+                "startDate": "2025-02",
+                "endDate": "2025-07",
+                "missions": ["API REST en Java"],
+            }
+        ],
+        "projects": [],
+        "skills": [{"name": "Java"}],
+        "languages": [],
+        "preferences": {},
+        "questions": [],
+    }
+    plan = {**PLAN, "experienceIds": ["x1"]}
+    text = {
+        **TEXT,
+        "experiences": [{"id": "x1", "title": "Développeur Java", "bullets": ["API REST en Java"]}],
+    }
+    task = leased_task("cv.generate", {"lab": True, "analysis": ANALYSIS, "match": {}})
+    mock.get(f"{BACKEND}/internal/model-routes").respond(
+        json=[
+            {"role": "strategie_expert", "model": "qwen3.5", "options": {"think": False}},
+            {"role": "redaction_cv", "model": "qwen3.5", "options": {"think": False}},
+        ]
+    )
+    mock.post(f"{BACKEND}/internal/ai-tasks/lease").respond(200, json=task)
+    chat = mock.post(f"{OLLAMA}/api/chat")
+    chat.side_effect = [
+        chat_stream(json.dumps(synthetic)),
+        chat_stream(json.dumps(plan)),
+        chat_stream(json.dumps(text)),
+        chat_stream(json.dumps(LETTER)),
+    ]
+    complete = mock.post(f"{BACKEND}/internal/ai-tasks/{task['id']}/complete").respond(204)
+
+    make_worker(settings, backend, ollama).run_once()
+
+    result = body(complete)["result"]
+    assert result["cv"]["lab"] is True
+    assert result["cv"]["header"]["lastName"] == "Fictif", "identité fictive posée par le code"
+    profile = result["syntheticProfile"]
+    assert profile["synthetic"] is True
+    assert profile["education"][0]["school"] == "École Fictive Polytechnique"
+    assert result["cv"]["experiences"][0]["company"] == "Entreprise Fictive Démo SAS"

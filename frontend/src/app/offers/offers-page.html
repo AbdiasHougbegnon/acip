@@ -177,18 +177,21 @@
               <button type="button" class="primary" [disabled]="cvBusy() || d.match?.status !== 'DONE'" (click)="generateCv()">
                 {{ cvs().length ? 'Générer une nouvelle version' : 'Générer le CV' }}
               </button>
+              <button type="button" [disabled]="cvBusy() || d.offer.status !== 'ANALYZED'" (click)="generateCv(true)"
+                title="Mode laboratoire : profil entièrement fictif, pour étudier les tests ATS. Jamais envoyé.">Simulation (profil fictif)</button>
             </div>
             @if (d.match?.status !== 'DONE') { <p class="small muted">Disponible quand la comparaison avec ton profil est terminée.</p> }
             @if (cvs().length) {
               <div class="tabs">
                 @for (v of cvs(); track v.id) {
                   <button type="button" [class.on]="cvSelected()?.id === v.id" (click)="cvSelected.set(v)">
-                    v{{ v.version }} · {{ cvStatusLabel(v) }}
+                    v{{ v.version }}@if (v.lab) { · simulation } · {{ cvStatusLabel(v) }}
                   </button>
                 }
               </div>
             }
             @if (cvSelected(); as cv) {
+              @if (cv.lab) { <div class="notice warn-notice"><span><b>Simulation :</b> profil entièrement fictif construit pour cette offre. Sert à comparer les scores ATS ; ce dossier ne peut pas être envoyé.</span></div> }
               @switch (cv.status) {
                 @case ('GENERATING') { <p class="status pending">Les agents rédigent le CV sur ton PC… La page se met à jour seule.</p> }
                 @case ('EVALUATING') { <p class="status pending">Tests ATS du cycle {{ cv.cycle }} sur le PDF et le DOCX rendus…</p> }

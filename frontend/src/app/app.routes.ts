@@ -8,5 +8,6 @@ export const routes: Routes = [
   { path: 'candidatures', title: 'ACIP — Candidatures', loadComponent: () => import('./applications/applications-page').then((m) => m.ApplicationsPage) },
   { path: 'candidatures/:id', title: 'ACIP — Candidature', loadComponent: () => import('./applications/applications-page').then((m) => m.ApplicationsPage) },
   { path: 'sources', title: 'ACIP — Sources', loadComponent: () => import('./sources/sources-page').then((m) => m.SourcesPage) },
+  { path: 'agents', title: 'ACIP — Agents', loadComponent: () => import('./agents/agents-page').then((m) => m.AgentsPage) },
   { path: '**', redirectTo: 'tableau-de-bord' },
 ]

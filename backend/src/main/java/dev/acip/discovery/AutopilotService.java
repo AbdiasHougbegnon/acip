@@ -50,7 +50,7 @@ public class AutopilotService {
 		return this.jdbc.sql("""
 				SELECT o.id FROM job_offer o JOIN offer_match m ON m.offer_id = o.id
 				WHERE o.status = 'ANALYZED' AND m.status = 'DONE' AND m.priority IN (:priorities)
-				  AND NOT EXISTS (SELECT 1 FROM cv_version v WHERE v.offer_id = o.id)
+				  AND NOT EXISTS (SELECT 1 FROM cv_version v WHERE v.offer_id = o.id AND NOT v.lab)
 				  AND NOT EXISTS (SELECT 1 FROM cv_version v WHERE v.status IN ('GENERATING', 'EVALUATING', 'OPTIMIZING'))
 				  AND EXISTS (SELECT 1 FROM profile)
 				ORDER BY m.fit DESC NULLS LAST, o.created_at

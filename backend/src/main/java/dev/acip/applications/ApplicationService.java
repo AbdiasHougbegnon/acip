@@ -120,8 +120,8 @@ public class ApplicationService {
 	public void openForReadyCvs() {
 		List<Map<String, Object>> ready = this.jdbc.sql("""
 				SELECT v.id, v.offer_id FROM cv_version v
-				WHERE v.status = 'READY'
-				  AND v.version = (SELECT max(version) FROM cv_version w WHERE w.offer_id = v.offer_id)
+				WHERE v.status = 'READY' AND NOT v.lab
+				  AND v.version = (SELECT max(version) FROM cv_version w WHERE w.offer_id = v.offer_id AND NOT w.lab)
 				  AND NOT EXISTS (SELECT 1 FROM application a WHERE a.cv_version_id = v.id)
 				  AND NOT EXISTS (SELECT 1 FROM application a WHERE a.offer_id = v.offer_id
 				                  AND a.status IN ('PENDING_APPROVAL', 'ON_HOLD', 'APPROVED', 'SUBMITTED', 'REPLIED',
@@ -183,6 +183,9 @@ public class ApplicationService {
 	public Application approve(UUID id, String note) {
 		Application app = get(id);
 		CvVersion cv = this.cvs.get(app.cvVersionId());
+		if (cv.lab()) {
+			throw new ApplicationException("Une simulation (profil fictif) ne peut jamais être envoyée.");
+		}
 		if (!"READY".equals(cv.status())) {
 			throw new ApplicationException("Ce dossier n'est pas prêt à l'envoi (statut " + cv.status() + ").");
 		}

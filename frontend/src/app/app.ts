@@ -14,6 +14,7 @@ import { ApplicationsApi } from './core/applications-api'
       <a routerLink="/offres" routerLinkActive="current">Offres</a>
       <a routerLink="/candidatures" routerLinkActive="current">Candidatures</a>
       <a routerLink="/sources" routerLinkActive="current">Sources</a>
+      <a routerLink="/agents" routerLinkActive="current">Agents</a>
       @if (unread()) { <a routerLink="/tableau-de-bord" class="bell" [attr.aria-label]="unread() + ' notification(s) non lue(s)'">🔔 {{ unread() }}</a> }
     </nav>
     <div class="container"><router-outlet /></div>

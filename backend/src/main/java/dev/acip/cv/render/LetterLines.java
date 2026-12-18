@@ -32,6 +32,9 @@ public final class LetterLines {
 		lines.add(new Line(Kind.CONTACT, s(h, "address")));
 		lines.add(new Line(Kind.CONTACT, join(" ", s(h, "postalCode"), s(h, "city"))));
 		lines.add(new Line(Kind.CONTACT, join(" · ", s(h, "email"), s(h, "phone"))));
+		if (letter.path("lab").asBoolean(false)) {
+			lines.add(new Line(Kind.CONTACT, "SIMULATION : profil entièrement fictif, document de test, ne pas envoyer"));
+		}
 		JsonNode to = letter.path("recipient");
 		lines.add(new Line(Kind.ITEM_TITLE, s(to, "company")));
 		lines.add(new Line(Kind.CONTACT, s(to, "location")));

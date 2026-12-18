@@ -50,8 +50,8 @@ class CvController {
 	}
 
 	@PostMapping("/api/v1/offers/{offerId}/cv")
-	ResponseEntity<CvVersion> generate(@PathVariable UUID offerId) {
-		return ResponseEntity.status(HttpStatus.CREATED).body(this.cvs.generate(offerId));
+	ResponseEntity<CvVersion> generate(@PathVariable UUID offerId, @RequestParam(defaultValue = "false") boolean lab) {
+		return ResponseEntity.status(HttpStatus.CREATED).body(this.cvs.generate(offerId, lab));
 	}
 
 	@GetMapping("/api/v1/offers/{offerId}/cv")
@@ -160,7 +160,7 @@ class CvController {
 	private String filename(CvVersion cv, String kind, boolean photo, String extension) {
 		var h = cv.cv().path("header");
 		String company = this.offers.get(cv.offerId()).company();
-		String raw = String.join("_", kind, h.path("firstName").asString(""), h.path("lastName").asString(""),
+		String raw = (cv.lab() ? "SIMULATION_" : "") + String.join("_", kind, h.path("firstName").asString(""), h.path("lastName").asString(""),
 				company == null ? "" : company, "v" + cv.version()) + (photo ? "" : "_sans-photo");
 		String ascii = Normalizer.normalize(raw, Normalizer.Form.NFKD).replaceAll("\\p{M}", "")
 			.replaceAll("[^A-Za-z0-9_-]+", "-")

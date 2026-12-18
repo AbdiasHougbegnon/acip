@@ -219,12 +219,12 @@ export class OffersPage {
     }
   }
 
-  protected async generateCv(): Promise<void> {
+  protected async generateCv(lab = false): Promise<void> {
     const offer = this.selected()
     if (!offer) return
     this.cvBusy.set(true)
     try {
-      const created = await this.api.generateCv(offer.offer.id)
+      const created = await this.api.generateCv(offer.offer.id, lab)
       this.cvSelected.set(created)
       await this.refreshCvs()
       this.startPolling()

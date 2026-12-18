@@ -26,6 +26,9 @@ public final class CvLines {
 		JsonNode h = cv.path("header");
 		lines.add(new Line(Kind.NAME, join(" ", s(h, "firstName"), s(h, "lastName"))));
 		lines.add(new Line(Kind.TITLE, s(cv, "title")));
+		if (cv.path("lab").asBoolean(false)) {
+			lines.add(new Line(Kind.CONTACT, "SIMULATION : profil entièrement fictif, document de test, ne pas envoyer"));
+		}
 		lines.add(new Line(Kind.CONTACT, join(" · ", s(h, "email"), s(h, "phone"),
 				join(" ", s(h, "postalCode"), s(h, "city")), s(h, "linkedin"), s(h, "github"), s(h, "portfolio"))));
 		JsonNode alt = cv.path("alternance");

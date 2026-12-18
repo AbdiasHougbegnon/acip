@@ -80,7 +80,7 @@ public class CvService {
 
 	public record CvVersion(UUID id, UUID offerId, int version, String status, UUID taskId, int profileVersion,
 			int cycle, Integer bestCycle, JsonNode cv, JsonNode plan, JsonNode report, Integer atsPassed,
-			Integer atsApplicable, Integer atsScore, String error, Instant createdAt) {
+			Integer atsApplicable, Integer atsScore, String error, Instant createdAt, boolean lab) {
 	}
 
 	public record Cycle(int cycle, JsonNode report, Instant createdAt) {
@@ -88,28 +88,40 @@ public class CvService {
 
 	@Transactional
 	public CvVersion generate(UUID offerId) {
+		return generate(offerId, false);
+	}
+
+	/**
+	 * Nouvelle version du dossier. En mode laboratoire, le profil réel n'est pas transmis : le worker construit un
+	 * profil fictif idéal pour l'offre ; la version est marquée et ne sera jamais proposée à l'envoi.
+	 */
+	@Transactional
+	public CvVersion generate(UUID offerId, boolean lab) {
 		JobOffer offer = this.offers.get(offerId);
 		if (offer.status() != JobOffer.Status.ANALYZED) {
 			throw new CvException("L'offre n'est pas encore analysée.");
 		}
 		VersionedProfile profile = this.profiles.get();
-		if (profile.version() == 0) {
+		if (!lab && profile.version() == 0) {
 			throw new CvException("Enregistre d'abord ton profil.");
 		}
-		Match match = currentMatch(offer);
+		Match match = lab ? null : currentMatch(offer);
 		int version = this.jdbc.sql("SELECT coalesce(max(version), 0) + 1 FROM cv_version WHERE offer_id = :offer")
 			.param("offer", offerId)
 			.query(Integer.class)
 			.single();
 		UUID id = UUID.randomUUID();
-		Map<String, Object> payload = Map.of("offerId", offerId.toString(), "profile",
-				this.json.convertValue(profile.data(), Map.class), "analysis",
-				this.json.readValue(offer.analysisJson(), Map.class), "match",
-				this.json.convertValue(match.result(), Map.class));
+		Map<String, Object> payload = lab
+				? Map.of("offerId", offerId.toString(), "lab", true, "analysis",
+						this.json.readValue(offer.analysisJson(), Map.class), "match", Map.of())
+				: Map.of("offerId", offerId.toString(), "profile", this.json.convertValue(profile.data(), Map.class),
+						"analysis", this.json.readValue(offer.analysisJson(), Map.class), "match",
+						this.json.convertValue(match.result(), Map.class));
 		AiTask task = this.tasks.enqueue(TASK_TYPE, payload, 6, "cv-" + id).task();
 		this.jdbc.sql("""
-				INSERT INTO cv_version (id, offer_id, version, status, task_id, profile_version)
-				VALUES (:id, :offer, :version, 'GENERATING', :task, :profileVersion)""")
+				INSERT INTO cv_version (id, offer_id, version, status, task_id, profile_version, lab)
+				VALUES (:id, :offer, :version, 'GENERATING', :task, :profileVersion, :lab)""")
+			.param("lab", lab)
 			.param("id", id)
 			.param("offer", offerId)
 			.param("version", version)
@@ -192,8 +204,11 @@ public class CvService {
 	}
 
 	private void generated(CvVersion cv, AiTask task, JsonNode result) {
-		this.jdbc.sql("UPDATE cv_version SET plan = CAST(:plan AS jsonb) WHERE id = :id")
+		this.jdbc.sql("""
+				UPDATE cv_version SET plan = CAST(:plan AS jsonb), synthetic_profile = CAST(:synthetic AS jsonb)
+				WHERE id = :id""")
 			.param("plan", result.path("plan").toString())
+			.param("synthetic", result.path("syntheticProfile").isObject() ? result.path("syntheticProfile").toString() : null)
 			.param("id", cv.id())
 			.update();
 		startCycle(cv, task, 0, result.path("cv"));
@@ -236,10 +251,10 @@ public class CvService {
 			finish(cv, task.id());
 			return;
 		}
-		VersionedProfile profile = this.profiles.get();
+		JsonNode profileData = cv.lab() ? syntheticProfile(cv.id()) : this.json.valueToTree(this.profiles.get().data());
 		JobOffer offer = this.offers.get(cv.offerId());
 		JsonNode content = cycleContent(cv.id(), cv.cycle());
-		Map<String, Object> payload = Map.of("profile", this.json.convertValue(profile.data(), Map.class), "analysis",
+		Map<String, Object> payload = Map.of("profile", this.json.convertValue(profileData, Map.class), "analysis",
 				this.json.readValue(offer.analysisJson(), Map.class), "cv", this.json.convertValue(content, Map.class),
 				"report", this.json.convertValue(report, Map.class), "plan",
 				cv.plan() == null ? Map.of() : this.json.convertValue(cv.plan(), Map.class));
@@ -346,6 +361,13 @@ public class CvService {
 		return match;
 	}
 
+	private JsonNode syntheticProfile(UUID id) {
+		return readTree(this.jdbc.sql("SELECT synthetic_profile::text FROM cv_version WHERE id = :id")
+			.param("id", id)
+			.query(String.class)
+			.single());
+	}
+
 	private JsonNode cycleContent(UUID id, int cycle) {
 		return readTree(this.jdbc.sql("SELECT cv::text FROM cv_cycle WHERE cv_version_id = :id AND cycle = :cycle")
 			.param("id", id)
@@ -360,7 +382,7 @@ public class CvService {
 
 	private static final String SELECT = """
 			SELECT id, offer_id, version, status, task_id, profile_version, cycle, best_cycle, cv::text AS cv,
-			       plan::text AS plan, report::text AS report, ats_passed, ats_applicable, ats_score, error, created_at
+			       plan::text AS plan, report::text AS report, ats_passed, ats_applicable, ats_score, error, created_at, lab
 			FROM cv_version""";
 
 	private CvVersion map(ResultSet rs) throws SQLException {
@@ -369,7 +391,7 @@ public class CvService {
 				rs.getInt("cycle"), (Integer) rs.getObject("best_cycle"), readTree(rs.getString("cv")),
 				readTree(rs.getString("plan")), readTree(rs.getString("report")), (Integer) rs.getObject("ats_passed"),
 				(Integer) rs.getObject("ats_applicable"), (Integer) rs.getObject("ats_score"), rs.getString("error"),
-				rs.getTimestamp("created_at").toInstant());
+				rs.getTimestamp("created_at").toInstant(), rs.getBoolean("lab"));
 	}
 
 	private JsonNode readTree(String value) {
