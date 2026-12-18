@@ -26,6 +26,13 @@ Date : 18/12/2026 · Statut : accepté · Étapes : I3, I4
 9. **Pilote automatique** : l'offre pertinente (priorité haute ou moyenne) la mieux classée sans dossier reçoit un
    dossier, un à la fois. Désactivable (`ACIP_AUTOPILOT=false`).
 
+10. **Mode délégation**, désactivé par défaut (`ACIP_DELEGATION`) : approbation sans clic seulement si toutes les
+    règles tiennent (adéquation minimale, tests ATS réussis, priorités, entreprises autorisées, limite par jour).
+    Chaque approbation déléguée est un événement daté avec les règles appliquées, et une notification.
+11. **RAG** : le profil d'un alternant tient dans le contexte du modèle ; la recherche de preuves se fait par règles
+    sur le profil structuré, avec des embeddings calculés à la demande (ADR 0007). Un index pgvector persistant
+    n'apporterait rien à cette taille ; il reste possible si le profil grossit (CV antérieurs, documents).
+
 ## Limites connues
 
 - La clé La bonne alternance et les accès IMAP/SMTP sont à créer par l'utilisateur : non testés de bout en bout

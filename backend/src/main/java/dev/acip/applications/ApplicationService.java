@@ -83,6 +83,29 @@ public class ApplicationService {
 
 	private final FrozenDocuments frozenDocuments;
 
+	private final Delegation delegation;
+
+	/**
+	 * Mode délégation (§25), désactivé par défaut : l'utilisateur autorise à l'avance l'approbation des dossiers qui
+	 * respectent des règles précises. Tout le reste attend sa décision ; le silence ne vaut jamais autorisation.
+	 */
+	public record Delegation(boolean enabled, int minFit, int minAtsPassed, List<String> priorities, List<String> companies,
+			int maxPerDay) {
+
+		boolean allows(Application app, long approvedToday) {
+			if (!this.enabled || approvedToday >= this.maxPerDay) {
+				return false;
+			}
+			boolean fit = app.fit() != null && app.fit() >= this.minFit;
+			boolean ats = app.atsPassed() != null && app.atsApplicable() != null && app.atsPassed() >= this.minAtsPassed
+					&& app.atsPassed() <= app.atsApplicable();
+			boolean priority = this.priorities.isEmpty() || this.priorities.contains(app.priority());
+			boolean company = this.companies.isEmpty() || (app.offerCompany() != null
+					&& this.companies.stream().anyMatch(c -> app.offerCompany().equalsIgnoreCase(c.strip())));
+			return fit && ats && priority && company;
+		}
+	}
+
 	private final org.springframework.beans.factory.ObjectProvider<org.springframework.mail.javamail.JavaMailSender> mail;
 
 	private final String smtpHost;
@@ -97,7 +120,16 @@ public class ApplicationService {
 			@Value("${acip.submission.click-submit:true}") boolean clickSubmit,
 			@Value("${acip.submission.accept-consent:false}") boolean acceptConsent, FrozenDocuments frozenDocuments,
 			org.springframework.beans.factory.ObjectProvider<org.springframework.mail.javamail.JavaMailSender> mail,
-			@Value("${spring.mail.host:}") String smtpHost, @Value("${acip.mail.from:}") String smtpFrom) {
+			@Value("${spring.mail.host:}") String smtpHost, @Value("${acip.mail.from:}") String smtpFrom,
+			@Value("${acip.delegation.enabled:false}") boolean delegationEnabled,
+			@Value("${acip.delegation.min-fit:70}") int delegationMinFit,
+			@Value("${acip.delegation.min-ats-passed:9}") int delegationMinAts,
+			@Value("${acip.delegation.priorities:HAUTE}") List<String> delegationPriorities,
+			@Value("${acip.delegation.companies:}") List<String> delegationCompanies,
+			@Value("${acip.delegation.max-per-day:3}") int delegationMaxPerDay) {
+		this.delegation = new Delegation(delegationEnabled, delegationMinFit, delegationMinAts,
+				delegationPriorities.stream().filter(x -> !x.isBlank()).toList(),
+				delegationCompanies.stream().filter(x -> !x.isBlank()).toList(), delegationMaxPerDay);
 		this.frozenDocuments = frozenDocuments;
 		this.mail = mail;
 		this.smtpHost = smtpHost;
@@ -178,6 +210,19 @@ public class ApplicationService {
 			if (created == 1) {
 				event(id, "APPROVAL_REQUESTED", Map.of("deadline", deadline.toString()));
 				Application app = get(id);
+				long today = this.jdbc.sql("""
+						SELECT count(*) FROM application_event WHERE type = 'DELEGATED_APPROVAL'
+						AND created_at > date_trunc('day', now())""").query(Long.class).single();
+				if (this.delegation.allows(app, today)) {
+					event(id, "DELEGATED_APPROVAL", Map.of("minFit", this.delegation.minFit(), "minAtsPassed",
+							this.delegation.minAtsPassed(), "priorities", this.delegation.priorities(), "maxPerDay",
+							this.delegation.maxPerDay()));
+					approve(id, "Approuvée par délégation (règles définies par l'utilisateur)");
+					this.notifications.notify("DELEGATED_APPROVAL", "Approuvée par délégation : " + label(app),
+							"Le dossier respectait tes règles de délégation ; l'envoi est lancé. Détail dans l'historique.",
+							"/candidatures/" + id, "delegated-" + id);
+					continue;
+				}
 				this.notifications.notify("APPROVAL_REQUESTED", "Candidature à approuver : " + label(app),
 						"Dossier prêt : " + app.atsPassed() + "/" + app.atsApplicable() + " tests ATS réussis, adéquation "
 								+ (app.fit() == null ? "?" : app.fit()) + ". Tu as " + this.window.toMinutes()

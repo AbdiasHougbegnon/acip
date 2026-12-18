@@ -85,3 +85,11 @@ acip:
     click-submit: ${ACIP_SUBMIT_CLICK:true}
     # Cocher seul une case de consentement obligatoire (RGPD, conditions). Désactivé : la case reste pour toi.
     accept-consent: ${ACIP_SUBMIT_ACCEPT_CONSENT:false}
+  delegation:
+    # Approbation automatique des dossiers qui respectent ces règles (désactivée : chaque envoi attend « Valider »).
+    enabled: ${ACIP_DELEGATION:false}
+    min-fit: 70
+    min-ats-passed: 9
+    priorities: HAUTE
+    companies:
+    max-per-day: 3
