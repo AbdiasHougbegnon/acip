@@ -32,6 +32,24 @@ Le cahier des charges demande 10 tests ATS par candidature, une boucle « géné
    le destinataire, l'objet et les formules ; l'agent n'écrit que les paragraphes. Mêmes contrôles des faits que le
    CV. Si seul T9 échoue, l'optimiseur réécrit seulement la lettre.
 
+## APPLICATION_OPTIMIZATION_FLOW
+
+Le cahier des charges décrit un Flow CrewAI qui enchaîne les étapes 1 à 10. Ses étapes existent, mais l'enchaînement
+est tenu par la machine à états du backend (`CvService`) plutôt que par un objet `Flow` en mémoire dans le worker :
+
+| Étape du Flow | Où elle tourne |
+|---|---|
+| 1 Entrées, 2 Job Intelligence | import d'offre, tâche `offer.analyze` (Crew 1) |
+| 3 Profil ciblé, 4 Documents | tâche `cv.generate` (Crews 2, 3 et 4) |
+| 5 Évaluation ATS | rendu PDF/DOCX par le backend, tâche `ats.evaluate` |
+| 6 Analyse des échecs, 7 Optimisation | rapport du test, tâche `cv.optimize` (Crew 6) |
+| 8 Réévaluation, 9 Contrôle de boucle | `CvService` : nouveau cycle ou arrêt |
+| 10 Stockage | `cv_version`, `cv_cycle`, `agent_run` |
+
+Raison : un cycle dure de 5 à 15 minutes sur le portable, et la machine peut s'éteindre au milieu. Chaque étape
+est une tâche persistante, reprise après une panne, et le rendu des documents (Java) se fait entre deux étapes du
+modèle (Python). Un `Flow` en mémoire perdrait son état à chaque arrêt.
+
 ## Mesure (offre réelle anonymisée, administrateur systèmes, 18/12/2026, avant les points 4 et 5)
 
 Cycle 0 : 5/9 (score 68) ; cycle 1 : 6/9 (74) ; cycle 2 : pas de progrès, arrêt. T7 passe désormais (une page) ;
