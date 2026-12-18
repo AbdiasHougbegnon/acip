@@ -24,6 +24,10 @@ deux fois, et de prétendre qu'un envoi a eu lieu sans preuve.
 5. **Réglages** : `ACIP_SUBMIT_AUTO` (lancer après « Valider »), `ACIP_SUBMIT_CLICK` (clic final, activé par
    choix de l'utilisateur), `ACIP_SUBMIT_ACCEPT_CONSENT` (désactivé par défaut).
 
+6. **Envoi par e-mail** quand l'offre le demande (« envoyez votre candidature à … ») et qu'elle n'a pas d'adresse
+   web utilisable : CV et lettre figés en pièces jointes, lettre dans le corps, depuis le SMTP de l'utilisateur.
+   « Envoyée » quand le serveur accepte le message. Sans SMTP : à faire par l'utilisateur.
+
 ## Vérification
 
 Tests du worker dans Chrome sans affichage sur des pages locales : formulaire rempli, envoyé, confirmation lue ;

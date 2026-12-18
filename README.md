@@ -24,7 +24,8 @@ de modèle.
 6. **Approbation** : notification, 35 minutes pour décider, rappel ; sans réponse rien n'est envoyé. Valider fige
    les documents.
 7. **Soumission dans Chrome** (profil dédié) : remplissage, envoi, lecture de la confirmation. CAPTCHA, connexion,
-   consentement ou champ inconnu rendent la main. LinkedIn et Indeed ne sont jamais automatisés.
+   consentement ou champ inconnu rendent la main. LinkedIn et Indeed ne sont jamais automatisés. Si l'offre
+   demande un envoi par e-mail, le dossier part depuis ton SMTP.
 8. **Suivi** : réponses, entretiens, historique ; **prérequis à maîtriser avant l'entretien**, avec cases à cocher et
    progression. **Mode laboratoire** : profil entièrement fictif pour étudier les tests ATS, jamais envoyé.
 
@@ -75,7 +76,7 @@ Pour essayer sans données personnelles : [`docs/demo/profil-fictif.txt`](docs/d
 ## Tests
 
 ```powershell
-cd backend;   .\mvnw.cmd verify      # 63 tests, dont AcceptanceTests (critères A à O de bout en bout)
+cd backend;   .\mvnw.cmd verify      # 65 tests, dont AcceptanceTests (critères A à O de bout en bout)
 cd ai-engine; uv run pytest          # 73 tests (pipelines, Crews, tests ATS, Chrome sans affichage)
 $env:ACIP_TEST_OLLAMA = "1"; uv run pytest tests/test_acceptance_p.py   # critère P sur Ollama réel
 cd frontend;  npx ng test            # interface

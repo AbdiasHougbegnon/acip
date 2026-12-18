@@ -81,13 +81,27 @@ public class ApplicationService {
 
 	private final boolean acceptConsent;
 
+	private final FrozenDocuments frozenDocuments;
+
+	private final org.springframework.beans.factory.ObjectProvider<org.springframework.mail.javamail.JavaMailSender> mail;
+
+	private final String smtpHost;
+
+	private final String smtpFrom;
+
 	public ApplicationService(JdbcClient jdbc, NotificationService notifications, CvService cvs, OfferService offers,
 			JsonMapper json, @Value("${acip.approval.window:35m}") Duration window,
 			@Value("${acip.approval.reminder-before:10m}") Duration reminder,
 			dev.acip.aitasks.application.AiTaskService tasks, dev.acip.profile.application.ProfileService profiles,
 			@Value("${acip.submission.auto:true}") boolean autoSubmit,
 			@Value("${acip.submission.click-submit:true}") boolean clickSubmit,
-			@Value("${acip.submission.accept-consent:false}") boolean acceptConsent) {
+			@Value("${acip.submission.accept-consent:false}") boolean acceptConsent, FrozenDocuments frozenDocuments,
+			org.springframework.beans.factory.ObjectProvider<org.springframework.mail.javamail.JavaMailSender> mail,
+			@Value("${spring.mail.host:}") String smtpHost, @Value("${acip.mail.from:}") String smtpFrom) {
+		this.frozenDocuments = frozenDocuments;
+		this.mail = mail;
+		this.smtpHost = smtpHost;
+		this.smtpFrom = smtpFrom;
 		this.tasks = tasks;
 		this.profiles = profiles;
 		this.autoSubmit = autoSubmit;
@@ -231,7 +245,7 @@ public class ApplicationService {
 			throw new ApplicationException("Cette candidature ne peut plus être approuvée (statut " + app.status() + ").");
 		}
 		event(id, "APPLICATION_APPROVED", note == null ? Map.of() : Map.of("note", note));
-		if (this.autoSubmit && offer.url() != null) {
+		if (this.autoSubmit && (offer.url() != null || FrozenDocuments.applyEmail(offer.rawText()).isPresent())) {
 			startSubmission(id);
 		}
 		return get(id);
@@ -247,8 +261,13 @@ public class ApplicationService {
 		if (app.status() != Status.APPROVED) {
 			throw new ApplicationException("Seule une candidature approuvée et pas encore envoyée peut être soumise.");
 		}
-		if (app.offerUrl() == null) {
-			throw new ApplicationException("Cette offre n'a pas d'adresse web : envoi à faire à la main.");
+		java.util.Optional<String> email = FrozenDocuments.applyEmail(app.sentDocuments() == null ? null
+				: app.sentDocuments().path("offerText").asString(null));
+		if (app.offerUrl() == null || forbiddenSite(app.offerUrl()) && email.isPresent()) {
+			if (email.isPresent()) {
+				return sendByEmail(app, email.get());
+			}
+			throw new ApplicationException("Cette offre n'a ni adresse web ni adresse e-mail de candidature : envoi à faire à la main.");
 		}
 		var identity = this.json.valueToTree(this.profiles.get().data()).path("identity");
 		Map<String, Object> values = new java.util.LinkedHashMap<>();
@@ -282,6 +301,54 @@ public class ApplicationService {
 			.update();
 		event(id, "SUBMISSION_STARTED", Map.of("clickSubmit", this.clickSubmit));
 		return get(id);
+	}
+
+	private static boolean forbiddenSite(String url) {
+		try {
+			dev.acip.offers.application.OfferPages.checkUrl(url);
+			return false;
+		}
+		catch (dev.acip.offers.application.InvalidOfferException ex) {
+			return true;
+		}
+	}
+
+	/**
+	 * L'offre demande d'envoyer le dossier par e-mail : CV et lettre figés en pièces jointes, lettre dans le corps,
+	 * depuis le serveur SMTP de l'utilisateur. « Envoyée » quand le serveur a accepté le message.
+	 */
+	private Application sendByEmail(Application app, String to) {
+		var sender = this.mail.getIfAvailable();
+		if (sender == null || this.smtpHost.isBlank() || this.smtpFrom.isBlank()) {
+			report(app.id(), "NEEDS_USER", Map.of("status", "NEEDS_USER", "reason",
+					"L'offre demande un envoi par e-mail à " + to + " : configure le SMTP dans .env, ou envoie le dossier toi-même."));
+			return get(app.id());
+		}
+		try {
+			var message = sender.createMimeMessage();
+			var helper = new org.springframework.mail.javamail.MimeMessageHelper(message, true, "UTF-8");
+			helper.setFrom(this.smtpFrom);
+			helper.setTo(to);
+			String title = app.offerTitle() == null ? "alternance" : app.offerTitle();
+			helper.setSubject("Candidature : " + title);
+			JsonNode letter = app.sentDocuments().path("letter");
+			StringBuilder body = new StringBuilder(letter.path("salutation").asString("Madame, Monsieur,")).append("\n\n");
+			letter.path("paragraphs").forEach(p -> body.append(p.asString("")).append("\n\n"));
+			body.append(letter.path("closing").asString("")).append("\n\n").append(letter.path("signature").asString(""));
+			helper.setText(body.toString());
+			helper.addAttachment("CV.pdf", new org.springframework.core.io.ByteArrayResource(this.frozenDocuments.cvPdf(app.sentDocuments())));
+			if (letter.isObject()) {
+				helper.addAttachment("Lettre_de_motivation.pdf",
+						new org.springframework.core.io.ByteArrayResource(this.frozenDocuments.letterPdf(app.sentDocuments())));
+			}
+			sender.send(message);
+		}
+		catch (jakarta.mail.MessagingException | RuntimeException ex) {
+			report(app.id(), "FAILED", Map.of("status", "FAILED", "reason", "E-mail non envoyé : " + ex.getMessage()));
+			return get(app.id());
+		}
+		report(app.id(), "DONE", Map.of("status", "SUBMITTED", "channel", "EMAIL", "to", to));
+		return submitted(app.id(), "EMAIL", "E-mail envoyé à " + to + " le " + Instant.now());
 	}
 
 	/** Suit les soumissions en cours : « envoyée » seulement si Chrome a vu une confirmation. */

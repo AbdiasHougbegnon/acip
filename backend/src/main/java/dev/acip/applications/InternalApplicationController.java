@@ -3,10 +3,6 @@ package dev.acip.applications;
 import java.util.UUID;
 
 import dev.acip.applications.ApplicationService.Application;
-import dev.acip.cv.render.CvPdfRenderer;
-import dev.acip.cv.render.LetterLines;
-import dev.acip.profile.application.ProfileDocumentService;
-import dev.acip.profile.application.ProfileExceptions;
 import tools.jackson.databind.JsonNode;
 
 import org.springframework.http.HttpHeaders;
@@ -24,32 +20,21 @@ class InternalApplicationController {
 
 	private final ApplicationService applications;
 
-	private final CvPdfRenderer pdf;
+	private final FrozenDocuments documents;
 
-	private final ProfileDocumentService documents;
-
-	InternalApplicationController(ApplicationService applications, CvPdfRenderer pdf, ProfileDocumentService documents) {
+	InternalApplicationController(ApplicationService applications, FrozenDocuments documents) {
 		this.applications = applications;
-		this.pdf = pdf;
 		this.documents = documents;
 	}
 
 	@GetMapping("/internal/applications/{id}/cv.pdf")
 	ResponseEntity<byte[]> cv(@PathVariable UUID id) {
-		JsonNode cv = frozen(id).path("cv");
-		byte[] photo = null;
-		try {
-			photo = this.documents.content(this.documents.activePhoto());
-		}
-		catch (ProfileExceptions.DocumentNotFound ex) {
-			// pas de photo : CV sans photo
-		}
-		return pdf(this.pdf.render(cv, photo, "CV"));
+		return pdf(this.documents.cvPdf(frozen(id)));
 	}
 
 	@GetMapping("/internal/applications/{id}/letter.pdf")
 	ResponseEntity<byte[]> letter(@PathVariable UUID id) {
-		return pdf(this.pdf.render(LetterLines.of(frozen(id).path("letter")), null, "Lettre de motivation"));
+		return pdf(this.documents.letterPdf(frozen(id)));
 	}
 
 	private JsonNode frozen(UUID id) {
