@@ -13,7 +13,9 @@ de modèle.
 
 1. **Collecte** toutes les 2 heures : API La bonne alternance (Île-de-France, métiers de l'informatique), sites
    carrières des entreprises suivies (CAC 40 et ajouts) qui publient par Greenhouse, Lever ou SmartRecruiters,
-   alertes e-mail lues en IMAP (lecture seule). Dédoublonnage, historique des passages.
+   alertes e-mail lues en IMAP (lecture seule). Dédoublonnage, historique des passages. Sur les sites carrières, le
+   filtre garde les contrats (alternance, stage, CDI, CDD) du domaine informatique, réglable dans l'onglet Sources ;
+   le lieu se filtre avec « Lieux recherchés » de ton profil (vide : partout, accents et casse ignorés).
 2. **Analyse** de chaque offre (Crew « Job Intelligence ») : missions, exigences, mots-clés ATS pondérés.
 3. **Correspondance** avec ton profil, par règles explicites (la proximité de sens n'est jamais une preuve), quatre
    scores et une priorité.
@@ -111,6 +113,8 @@ Chaîne complète réelle sur une offre anonymisée (collecte manuelle, dossier 
 
 ## Ce qui reste
 
+- Ollama peut tourner sur une VM distante (voir [docs/vm-ollama.md](docs/vm-ollama.md)) : ACIP la joint par un tunnel
+  SSH (`OLLAMA_URL`, `OLLAMA_REMOTE_MEMORY_GB`), qui n'est pas relancé tout seul s'il tombe.
 - Créer la clé La bonne alternance et les accès IMAP/SMTP : le code est testé sur des réponses au format publié et
   des e-mails d'exemple, pas encore sur tes comptes.
 - Renseigner, entreprise par entreprise, l'ATS de celles qui publient par Greenhouse, Lever ou SmartRecruiters.

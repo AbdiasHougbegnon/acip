@@ -55,8 +55,11 @@ public class DiscoveryService {
 
 	private final AtomicBoolean running = new AtomicBoolean();
 
+	private final dev.acip.profile.application.ProfileService profiles;
+
 	public DiscoveryService(JdbcClient jdbc, LbaClient lba, CareersClient careers, OfferService offers,
-			NotificationService notifications, JsonMapper json) {
+			NotificationService notifications, JsonMapper json, dev.acip.profile.application.ProfileService profiles) {
+		this.profiles = profiles;
 		this.jdbc = jdbc;
 		this.lba = lba;
 		this.careers = careers;
@@ -196,7 +199,35 @@ public class DiscoveryService {
 		return created;
 	}
 
-	/** Sites carrières : entreprises suivies avec un ATS à API publique ; filtre alternance et Île-de-France. */
+	/** Lieux recherchés du profil (liste vide : aucun filtre de lieu). */
+	private List<String> profileLocations() {
+		try {
+			var preferences = this.profiles.get().data().preferences();
+			return preferences == null || preferences.locations() == null ? List.of() : preferences.locations().stream()
+				.filter(l -> l != null && !l.isBlank())
+				.map(String::strip)
+				.toList();
+		}
+		catch (RuntimeException ex) {
+			return List.of(); // pas encore de profil : pas de filtre de lieu
+		}
+	}
+
+	/**
+	 * Filtre de lieu : un lieu du profil (« Paris », « Lyon », « télétravail »…) suffit à retenir l'offre ; sans lieu
+	 * dans le profil, le réglage de la source s'applique. Accents et majuscules sont ignorés.
+	 */
+	static java.util.regex.Pattern locationPattern(List<String> wanted, String fallbackRegex) {
+		String regex = wanted.isEmpty() ? foldAccents(fallbackRegex)
+				: wanted.stream().map(l -> java.util.regex.Pattern.quote(foldAccents(l))).collect(java.util.stream.Collectors.joining("|"));
+		return java.util.regex.Pattern.compile(regex, java.util.regex.Pattern.CASE_INSENSITIVE);
+	}
+
+	static String foldAccents(String text) {
+		return text == null ? "" : java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
+	}
+
+	/** Sites carrières : entreprises suivies avec un ATS à API publique ; filtre contrat, domaine et lieux. */
 	Run runCareers(SourceView source) {
 		UUID runId = UUID.randomUUID();
 		this.jdbc.sql("INSERT INTO discovery_run (id, source_id, status) VALUES (:id, :source, 'RUNNING')")
@@ -205,8 +236,8 @@ public class DiscoveryService {
 			.update();
 		java.util.regex.Pattern keywords = java.util.regex.Pattern.compile(source.config().path("keywords").asString("alternance"),
 				java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
-		java.util.regex.Pattern locations = java.util.regex.Pattern.compile(source.config().path("locations").asString("paris"),
-				java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+		// Lieux : ceux du profil (« Lieux recherchés ») s'il y en a, sinon le réglage de la source ; vide = partout.
+		java.util.regex.Pattern locations = locationPattern(profileLocations(), source.config().path("locations").asString(".*"));
 		List<Map<String, Object>> companies = this.jdbc.sql(
 				"SELECT id, name, ats_kind, ats_id FROM company WHERE enabled AND ats_kind IS NOT NULL ORDER BY name")
 			.query()
@@ -225,7 +256,7 @@ public class DiscoveryService {
 				for (LbaClient.Job job : this.careers.fetch((String) c.get("ats_kind"), (String) c.get("ats_id"), name)) {
 					String text = job.title() + " " + job.contractTypes() + " " + (job.description() == null ? "" : job.description());
 					String where = job.address() == null || job.address().isBlank() ? text : job.address();
-					if (keywords.matcher(text).find() && locations.matcher(where).find()) {
+					if (keywords.matcher(text).find() && locations.matcher(foldAccents(where)).find()) {
 						kept.add(this.careers.withDetails(job, (String) c.get("ats_id")));
 					}
 				}
