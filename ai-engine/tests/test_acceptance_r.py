@@ -218,6 +218,37 @@ def test_acceptanceR_a_blocker_stops_the_automation_before_submitting(
     assert Path(result["screenshot"]).exists(), "une capture montre ce que l'automate voyait"
 
 
+def test_the_window_is_kept_open_for_the_user_only_when_asked_and_stops_when_closed() -> None:
+    class FakePage:
+        def __init__(self) -> None:
+            self.closed, self.ticks = False, 0
+
+        def is_closed(self) -> bool:
+            return self.closed
+
+        def wait_for_timeout(self, ms: int) -> None:
+            self.ticks += 1
+            if self.ticks == 3:
+                self.closed = True  # l'utilisateur ferme la fenêtre après 3 s
+
+    class FakeContext:
+        def __init__(self, page) -> None:
+            self.pages = [page]
+
+    page = FakePage()
+    pipeline.keep_open(FakeContext(page), 120)
+    assert page.ticks == 3, "l'attente s'arrête dès que la fenêtre est fermée"
+
+    still_open = FakePage()
+    still_open.ticks = -1_000  # ne se ferme pas dans le temps imparti
+    pipeline.keep_open(FakeContext(still_open), 5)
+    assert still_open.ticks == -1_000 + 5, "l'attente s'arrête après le délai"
+
+    never = FakePage()
+    pipeline.keep_open(FakeContext(never), 0)
+    assert never.ticks == 0, "0 seconde : fermeture immédiate"
+
+
 def test_acceptanceR_consent_is_ticked_only_when_the_user_allowed_it(run_task, site) -> None:
     result = run_task("consent", acceptConsent=True)
 

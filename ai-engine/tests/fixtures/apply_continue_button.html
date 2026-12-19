@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Offre | Site d'annonces</title></head>
+<body>
+<h1>Ingénieur en informatique</h1>
+<section id="postuler">
+  <h2>Créez votre compte et postulez</h2>
+  <!-- Le bouton n'est pas de type submit et s'appelle « Continuer ma candidature » (cas réel d'un site d'annonces). -->
+  <form id="f" onsubmit="return false">
+    <label for="p">Prénom</label><input id="p">
+    <label for="n">Nom</label><input id="n">
+    <label for="m">Email</label><input id="m" type="email">
+    <label for="c">CV</label><input id="c" type="file">
+    <button type="button"
+      onclick="document.body.innerHTML = '<p>Merci pour votre candidature, elle a bien été reçue.</p>'">Continuer ma candidature</button>
+  </form>
+</section>
+</body></html>

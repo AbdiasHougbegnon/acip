@@ -24,7 +24,9 @@ CAPTCHA = re.compile(
 APPLY = re.compile(
     r"^\s*(postuler|je postule|candidater|apply|apply now|déposer (ma|une) candidature)\b", re.I
 )
-SUBMIT = re.compile(r"(envoyer|postuler|soumettre|valider (ma|la) candidature|submit|apply|send)", re.I)
+SUBMIT = re.compile(
+    r"(envoyer|postuler|soumettre|valider (ma|la) candidature|continuer|suivant|submit|apply|send|continue|next)", re.I
+)
 CONFIRMED = re.compile(
     r"(merci pour votre candidature|candidature (a bien été|bien) (reçue|envoyée|transmise)|votre candidature a été"
     r"|thank you for (applying|your application)|application (has been )?(received|submitted|sent))",

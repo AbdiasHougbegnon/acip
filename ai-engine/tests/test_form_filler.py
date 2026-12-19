@@ -114,6 +114,20 @@ def test_the_main_ats_layouts_are_filled_submitted_and_confirmed(
     assert confirmation in outcome.confirmation
 
 
+def test_a_continue_button_that_is_not_a_submit_type_is_found(page, tmp_path) -> None:
+    """HelloWork : le bouton de l'étape s'appelle « Continuer ma candidature » (cas vu en vrai)."""
+    outcome = fill_and_submit(
+        page,
+        (FIXTURES / "apply_continue_button.html").as_uri(),
+        applicant(tmp_path),
+        click_submit=True,
+        accept_consent=False,
+        shot=tmp_path / "shot.png",
+    )
+    assert outcome.status == "SUBMITTED", outcome.reason
+    assert {"firstName", "lastName", "email", "CV (PDF)"} <= set(outcome.filled)
+
+
 def test_the_application_form_is_chosen_among_search_cookie_and_alert_forms(page, tmp_path) -> None:
     """Sur HelloWork, l'agent a pris un autre formulaire pour la candidature : il doit choisir le bon."""
     outcome = fill_and_submit(

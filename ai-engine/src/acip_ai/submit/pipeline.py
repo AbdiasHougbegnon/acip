@@ -16,6 +16,23 @@ TASK_TYPE = "application.submit"
 PROMPT_VERSION = "submit.v1"
 PROFILE_DIR = REPO_ROOT / "data" / "chrome-profile"
 WORK_DIR = REPO_ROOT / "data" / "submissions"
+# Quand l'automate s'arrête sur un blocage, la fenêtre reste ouverte ce temps (secondes) pour que l'utilisateur finisse
+# à la main ; il peut la fermer avant. 0 = fermer tout de suite. Les autres tâches Chrome attendent pendant ce temps.
+KEEP_OPEN_SECONDS = 120
+
+
+def keep_open(context, seconds: int) -> None:
+    """Attend que l'utilisateur ait fini ou fermé la fenêtre, au plus `seconds` secondes."""
+    waited = 0
+    while waited < seconds:
+        pages = [pg for pg in context.pages if not pg.is_closed()]
+        if not pages:
+            return
+        try:
+            pages[0].wait_for_timeout(1_000)
+        except Exception:
+            return
+        waited += 1
 
 
 def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
@@ -56,6 +73,8 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
                 allow_restricted=bool(p.get("allowRestricted", False)),
                 shot=folder / "capture.png",
             )
+            if outcome.status == "NEEDS_USER" and not bool(p.get("headless", False)):
+                keep_open(context, int(p.get("keepOpenSeconds", KEEP_OPEN_SECONDS)))
         except Exception as exc:
             shot = folder / "capture.png"
             with contextlib.suppress(Exception):
