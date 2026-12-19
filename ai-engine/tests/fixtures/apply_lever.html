@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Exemple Corp - Systems Apprentice</title></head>
+<body>
+<h1>Systems Apprentice</h1>
+<a href="#apply">Apply for this job</a>
+<form id="apply" onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Application submitted! Thank you for applying.</p>';">
+  <label>Resume/CV <input type="file" name="resume" required></label>
+  <label>Full name <input type="text" name="name" required></label>
+  <label>Email <input type="email" name="email" required></label>
+  <label>Phone <input type="tel" name="phone"></label>
+  <label>Current company <input type="text" name="org"></label>
+  <label>LinkedIn URL <input type="text" name="urls[LinkedIn]"></label>
+  <label>Additional information <textarea name="comments"></textarea></label>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>

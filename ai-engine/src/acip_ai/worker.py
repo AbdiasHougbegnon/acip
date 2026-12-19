@@ -19,6 +19,9 @@ from .resources import InsufficientMemory, MemoryGuard
 
 log = logging.getLogger("acip.worker")
 
+SUBMIT_TYPE = "application.submit"
+# Tâches qui pilotent Chrome et n'utilisent aucun modèle : voie séparée, jamais derrière un CV en cours.
+CHROME_TYPES = (SUBMIT_TYPE, "offer.fetch")
 MEMORY_RETRY_DELAY_S = 300
 OLLAMA_RETRY_DELAY_S = 60
 
@@ -61,8 +64,10 @@ class Worker:
         pipelines: dict[str, Pipeline],
         guard: MemoryGuard,
         sleep: Callable[[float], None] = time.sleep,
+        lane: str = "ai",
     ) -> None:
         self.settings = settings
+        self.lane = lane
         self.backend = backend
         self.ollama = ollama
         self.pipelines = pipelines
@@ -70,11 +75,18 @@ class Worker:
         self._sleep = sleep
         self._last_inventory = 0.0
         self._ollama_backoff = 10.0
+        # Voie « submit » : l'envoi dans Chrome n'utilise aucun modèle, il ne doit pas attendre un CV en cours.
+        self.types = (
+            [t for t in CHROME_TYPES if t in pipelines]
+            if lane == "submit"
+            else [t for t in pipelines if t not in CHROME_TYPES]
+        )
+        self.worker_id = settings.acip_worker_id + ("-submit" if lane == "submit" else "")
 
     # --- boucle -------------------------------------------------------------------------------------------
 
     def run_forever(self, stop: threading.Event) -> None:
-        log.info("Worker %s démarré, types : %s", self.settings.acip_worker_id, ", ".join(self.pipelines))
+        log.info("Worker %s démarré, types : %s", self.worker_id, ", ".join(self.types))
         while not stop.is_set():
             try:
                 worked = self.run_once()
@@ -87,7 +99,7 @@ class Worker:
 
     def run_once(self) -> bool:
         """Traite au plus une tâche. Renvoie vrai si une tâche a été traitée."""
-        if not self.ollama.is_available():
+        if self.lane != "submit" and not self.ollama.is_available():
             log.warning(
                 "Ollama indisponible : aucune tâche prise, nouvel essai dans %.0f s", self._ollama_backoff
             )
@@ -95,8 +107,9 @@ class Worker:
             self._ollama_backoff = min(self._ollama_backoff * 2, self.settings.ollama_retry_max_s)
             return False
         self._ollama_backoff = 10.0
-        self.maybe_report_inventory()
-        task = self.backend.lease(self.settings.acip_worker_id, list(self.pipelines))
+        if self.lane != "submit":
+            self.maybe_report_inventory()
+        task = self.backend.lease(self.worker_id, self.types)
         if task is None:
             return False
         self.process(task)

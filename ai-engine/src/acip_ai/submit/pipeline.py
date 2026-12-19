@@ -4,6 +4,7 @@ Les documents sont ceux figés à l'approbation, téléchargés depuis le backen
 coordonnées ne quittent pas le portable, sauf vers le site de l'employeur, ce qui est l'objet même de l'envoi.
 """
 
+import contextlib
 from datetime import UTC, datetime
 
 from ..config import REPO_ROOT
@@ -52,14 +53,19 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
                 applicant,
                 click_submit=bool(p.get("clickSubmit", True)),
                 accept_consent=bool(p.get("acceptConsent", False)),
+                allow_restricted=bool(p.get("allowRestricted", False)),
                 shot=folder / "capture.png",
             )
         except Exception as exc:
+            shot = folder / "capture.png"
+            with contextlib.suppress(Exception):
+                page.screenshot(path=str(shot), full_page=True)
             return Outcome(
                 result={
                     "status": "NEEDS_USER",
                     "reason": f"Erreur dans la page : {str(exc)[:300]}",
                     "filled": [],
+                    "screenshot": str(shot) if shot.exists() else None,
                 },
                 run=run_metadata(started, None, PROMPT_VERSION, "chrome"),
             )

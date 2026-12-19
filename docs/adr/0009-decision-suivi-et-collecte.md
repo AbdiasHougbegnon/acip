@@ -21,7 +21,8 @@ Date : 18/12/2026 · Statut : accepté · Étapes : I3, I4
    à la fois ; chaque passage est tracé. Sans clé, la source est « ignorée » : rien n'est simulé.
 8. **Alertes e-mail** lues en IMAP, en lecture seule, toutes les 2 minutes (plus simple et plus robuste qu'IDLE
    pour une machine qui se met en veille). Les liens d'offres sont importés ; ceux de LinkedIn, Indeed et Glassdoor
-   ne sont jamais ouverts (conditions d'utilisation) : l'utilisateur est prévenu et colle le texte. Une convocation
+   ne sont ouverts que si l'utilisateur l'a demandé (`ACIP_ALLOW_RESTRICTED_SITES`, refus par défaut car leurs
+   conditions d'utilisation l'interdisent) ; sinon, ou si la page résiste, il est prévenu et colle le texte. Une convocation
    ou une réponse de recruteur déclenche une notification ; le statut n'est jamais changé sans l'utilisateur.
 9. **Pilote automatique** : l'offre pertinente (priorité haute ou moyenne) la mieux classée sans dossier reçoit un
    dossier, un à la fois. Désactivable (`ACIP_AUTOPILOT=false`).

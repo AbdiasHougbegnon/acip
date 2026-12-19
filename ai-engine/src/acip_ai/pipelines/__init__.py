@@ -5,6 +5,7 @@ from collections.abc import Callable
 from ..contracts import LeasedTask
 from ..crews import cv_generation, job_intelligence
 from ..llm import Outcome, TaskContext
+from ..submit import offer_fetch
 from ..submit import pipeline as submit
 from . import ats, benchmark, match, ping, profile_extract
 
@@ -20,4 +21,5 @@ PIPELINES: dict[str, Pipeline] = {
     cv_generation.OPTIMIZE_TASK_TYPE: cv_generation.run_optimize,
     ats.TASK_TYPE: ats.run,
     submit.TASK_TYPE: submit.run,
+    offer_fetch.TASK_TYPE: offer_fetch.run,
 }

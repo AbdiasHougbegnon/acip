@@ -79,6 +79,30 @@ def test_task_is_released_without_cost_when_memory_is_short(mock, settings, back
     assert "Mémoire insuffisante" in body(release)["reason"]
 
 
+def test_the_ai_lane_never_takes_submissions_and_the_submit_lane_takes_nothing_else(
+    mock, settings, backend, ollama
+) -> None:
+    guard = MemoryGuard(ollama, 1.5, available_bytes=lambda: 12 * GB)
+    ai = Worker(settings, backend, ollama, PIPELINES, guard, sleep=lambda _: None)
+    submit = Worker(settings, backend, ollama, PIPELINES, guard, sleep=lambda _: None, lane="submit")
+
+    assert not {"application.submit", "offer.fetch"} & set(ai.types) and "cv.generate" in ai.types
+    assert submit.types == ["application.submit", "offer.fetch"]
+    assert submit.worker_id != ai.worker_id
+
+
+def test_a_submission_does_not_wait_for_ollama(mock, settings, backend, ollama) -> None:
+    """L'envoi dans Chrome n'utilise aucun modèle : Ollama arrêté ou occupé ne le retarde pas."""
+    mock.get(f"{OLLAMA}/api/version").mock(side_effect=httpx.ConnectError("refusé"))
+    lease = mock.post(f"{BACKEND}/internal/ai-tasks/lease").respond(204)
+    guard = MemoryGuard(ollama, 1.5, available_bytes=lambda: 12 * GB)
+    submit = Worker(settings, backend, ollama, PIPELINES, guard, sleep=lambda _: None, lane="submit")
+
+    assert submit.run_once() is False
+    assert lease.called
+    assert body(lease)["types"] == ["application.submit", "offer.fetch"]
+
+
 def test_no_task_is_taken_while_ollama_is_down(mock, settings, backend, ollama) -> None:
     mock.get(f"{OLLAMA}/api/version").mock(side_effect=httpx.ConnectError("refusé"))
     lease = mock.post(f"{BACKEND}/internal/ai-tasks/lease")

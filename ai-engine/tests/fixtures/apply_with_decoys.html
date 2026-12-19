@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Offre d'emploi | Site d'annonces</title></head>
+<body>
+<form role="search" action="#" onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Recherche lancée</p>';">
+  <input type="search" name="q" placeholder="Métier, mot-clé"><input name="where" placeholder="Où ?">
+  <button type="submit">Rechercher</button>
+</form>
+<form id="cookies" action="#" onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Choix enregistrés</p>';">
+  <label><input type="checkbox" name="stats"> Mesure d'audience</label>
+  <button type="submit">Enregistrer mes choix</button>
+</form>
+<h1>Alternance Administrateur Systèmes</h1>
+<form id="candidature" onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Merci pour votre candidature, elle a bien été reçue.</p>';">
+  <label for="p">Prénom *</label><input id="p" required>
+  <label for="n">Nom *</label><input id="n" required>
+  <label for="m">E-mail *</label><input id="m" type="email" required>
+  <label for="c">CV *</label><input id="c" type="file" required>
+  <button type="submit">Envoyer</button>
+</form>
+</body></html>

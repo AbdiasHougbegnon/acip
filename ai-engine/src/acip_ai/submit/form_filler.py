@@ -30,7 +30,8 @@ CONFIRMED = re.compile(
     r"|thank you for (applying|your application)|application (has been )?(received|submitted|sent))",
     re.I,
 )
-# Sites dont les conditions interdisent le remplissage par robot : l'utilisateur postule lui-même.
+# Sites dont les conditions interdisent le remplissage par script : refusés par défaut, autorisés seulement si
+# l'utilisateur l'a demandé (ACIP_ALLOW_RESTRICTED_SITES). CAPTCHA et connexion arrêtent l'agent dans tous les cas.
 FORBIDDEN_HOSTS = ("linkedin.com", "indeed.com", "indeed.fr", "glassdoor.com", "glassdoor.fr")
 CONSENT = re.compile(
     r"(j'accepte|accepte|consent|rgpd|gdpr|politique de confidentialit|privacy|conditions)", re.I
@@ -93,22 +94,100 @@ def _label(page: Any, element: Any) -> str:
     )
 
 
-def _blocked(page: Any) -> str | None:
+def _captcha_shown(page: Any) -> bool:
+    """Une vérification est-elle réellement affichée ? Le code anti-robot invisible (badge, score) ne compte pas."""
     for frame in page.frames:
-        if CAPTCHA.search(frame.url or ""):
-            return "CAPTCHA ou vérification anti-robot : à faire par toi."
-    if page.locator("[class*=captcha i], [id*=captcha i], .g-recaptcha, .h-captcha, .cf-turnstile").count():
+        url = frame.url or ""
+        if not CAPTCHA.search(url) or "size=invisible" in url:
+            continue
+        try:
+            if frame.frame_element().is_visible():
+                return True
+        except Exception:
+            continue
+    selectors = (
+        "[class*=captcha i]:not(.grecaptcha-badge):visible, [id*=captcha i]:visible, "
+        ".g-recaptcha:visible, .h-captcha:visible, .cf-turnstile:visible"
+    )
+    return page.locator(selectors).count() > 0
+
+
+def _blocked(page: Any) -> str | None:
+    if _captcha_shown(page):
         return "CAPTCHA ou vérification anti-robot : à faire par toi."
     if page.locator("input[type=password]:visible").count():
         return "Page de connexion : connecte-toi dans le profil Chrome d'ACIP, puis relance l'envoi."
     return None
 
 
+def _form_score(page: Any, form: Any) -> int:
+    """Un vrai formulaire de candidature a un champ fichier ou au moins deux champs reconnus."""
+    fields = form.locator("input:visible, textarea:visible")
+    if not fields.count():
+        return 0  # formulaire encore caché (ouvert par « Postuler ») : il ne compte pas
+    score = form.locator("input[type=file]").count() * 3
+    for i in range(min(fields.count(), 40)):
+        el = fields.nth(i)
+        kind = (el.get_attribute("type") or "text").lower()
+        if kind in ("hidden", "submit", "button", "file", "image", "reset", "checkbox", "radio", "search"):
+            continue
+        if kind in ("email", "tel") or match_field(_label(page, el)):
+            score += 1
+    return score
+
+
+def _application_form(page: Any) -> Any | None:
+    """Le formulaire qui ressemble le plus à une candidature (et pas la recherche, les cookies, l'alerte e-mail)."""
+    best, best_score = None, 1
+    forms = page.locator("form")
+    for i in range(min(forms.count(), 15)):
+        form = forms.nth(i)
+        score = _form_score(page, form)
+        if score > best_score:
+            best, best_score = form, score
+    return best
+
+
 def fill_and_submit(
-    page: Any, url: str, applicant: Applicant, *, click_submit: bool, accept_consent: bool, shot: Path
+    page: Any,
+    url: str,
+    applicant: Applicant,
+    *,
+    click_submit: bool,
+    accept_consent: bool,
+    shot: Path,
+    allow_restricted: bool = False,
+) -> Outcome:
+    """Remplit et envoie ; chaque arrêt laisse une capture de ce que l'agent voyait."""
+    outcome = _fill_and_submit(
+        page,
+        url,
+        applicant,
+        click_submit=click_submit,
+        accept_consent=accept_consent,
+        shot=shot,
+        allow_restricted=allow_restricted,
+    )
+    if outcome.status != "SUBMITTED" and not outcome.screenshot:
+        with contextlib.suppress(Exception):
+            if not page.url.startswith("about:"):
+                page.screenshot(path=str(shot), full_page=True)
+                outcome.screenshot = str(shot)
+    return outcome
+
+
+def _fill_and_submit(
+    page: Any,
+    url: str,
+    applicant: Applicant,
+    *,
+    click_submit: bool,
+    accept_consent: bool,
+    shot: Path,
+    allow_restricted: bool,
 ) -> Outcome:
     host = (urlparse(url).hostname or "").lower()
-    if any(host == h or host.endswith("." + h) for h in FORBIDDEN_HOSTS):
+    if not allow_restricted and any(host == h or host.endswith("." + h) for h in FORBIDDEN_HOSTS):
         return Outcome(
             "NEEDS_USER",
             f"{host} interdit le remplissage par robot : postule toi-même avec les documents prêts dans la fiche.",
@@ -119,20 +198,26 @@ def fill_and_submit(
         return Outcome("NEEDS_USER", reason)
 
     # Pas encore de formulaire : un bouton « Postuler » l'ouvre souvent.
-    if not page.locator("form input:visible, form textarea:visible").count():
+    form = _application_form(page)
+    if form is None:
         button = page.get_by_role("button", name=APPLY).or_(page.get_by_role("link", name=APPLY)).first
         if button.count():
             button.click()
             page.wait_for_timeout(2_000)
             if reason := _blocked(page):
                 return Outcome("NEEDS_USER", reason)
-    form_fields = page.locator("form input:visible, form textarea:visible, form select:visible")
-    if not form_fields.count():
-        return Outcome("NEEDS_USER", "Aucun formulaire trouvé sur la page : candidature à faire à la main.")
+            form = _application_form(page)
+    if form is None:
+        return Outcome(
+            "NEEDS_USER",
+            f"Aucun formulaire de candidature reconnu sur la page ({page.locator('form').count()} formulaire(s) vu(s), "
+            "aucun ne demande un CV ou deux de tes coordonnées) : candidature à faire à la main.",
+        )
+    form_fields = form.locator("input:visible, textarea:visible, select:visible")
 
     filled: list[str] = []
     missing: list[str] = []
-    files = page.locator("input[type=file]")
+    files = form.locator("input[type=file]")
     file_count = files.count()
     for i in range(file_count):
         el = files.nth(i)
@@ -199,11 +284,11 @@ def fill_and_submit(
             screenshot=str(shot),
         )
 
-    submit = page.locator("form button[type=submit]:visible, form input[type=submit]:visible").first
+    submit = form.locator("button[type=submit]:visible, input[type=submit]:visible").first
     if not submit.count():
-        submit = page.get_by_role("button", name=SUBMIT).first
+        submit = form.get_by_role("button", name=SUBMIT).first
     if not submit.count():
-        return Outcome("NEEDS_USER", "Bouton d'envoi introuvable.", filled)
+        return Outcome("NEEDS_USER", "Bouton d'envoi introuvable dans le formulaire de candidature.", filled)
     submit.click()
     # Certaines pages ne se stabilisent jamais : on lit le texte quand même.
     with contextlib.suppress(Exception):

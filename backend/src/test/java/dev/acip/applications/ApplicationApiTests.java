@@ -149,7 +149,7 @@ class ApplicationApiTests {
 	}
 
 	@Test
-	void approvalStartsTheChromeSubmissionAndOnlyAConfirmationMarksItSent() {
+	void approvalStartsTheChromeSubmissionAndOnlyAConfirmationMarksItSent() throws java.io.IOException {
 		readyCv("READY");
 		this.applications.tick();
 		String id = (String) list().get(0).get("id");
@@ -160,6 +160,13 @@ class ApplicationApiTests {
 		Map<String, Object> payload = this.tasks.readJson(task.payloadJson());
 		assertThat(payload).containsEntry("url", "https://exemple.org/offre").containsEntry("clickSubmit", true)
 			.containsEntry("acceptConsent", false);
+		// Critère R : le worker lit ce payload ; l'exemple partagé (contracts/submit) sert à ses tests de bout en bout.
+		Map<String, Object> contract = this.json.readValue(java.nio.file.Files.readString(
+				java.nio.file.Path.of("..", "contracts", "submit", "application-submit.payload.json")), Map.class);
+		assertThat(payload.keySet()).as("payload conforme au contrat partagé avec le worker")
+			.containsExactlyInAnyOrderElementsOf(contract.keySet());
+		assertThat(cast(payload.get("files")).keySet()).isSubsetOf(cast(contract.get("files")).keySet());
+		assertThat(cast(payload.get("values")).keySet()).isSubsetOf(cast(contract.get("values")).keySet());
 		String cvPath = (String) cast(payload.get("files")).get("cv");
 		ResponseEntity<byte[]> pdf = RestClient.create("http://127.0.0.1:" + this.port).get().uri(cvPath)
 			.header("X-Acip-Worker-Token", "jeton-de-test").retrieve().toEntity(byte[].class);
@@ -182,6 +189,28 @@ class ApplicationApiTests {
 		assertThat(sent.get("status")).isEqualTo("SUBMITTED");
 		assertThat(sent.get("submissionChannel")).isEqualTo("CHROME");
 		assertThat((String) sent.get("submissionProof")).contains("Merci pour votre candidature");
+	}
+
+	@Test
+	void aFailedChromeResultIsStillReportedWhenTheUserMarkedItSentMeanwhile() {
+		readyCv("READY");
+		this.applications.tick();
+		String id = (String) list().get(0).get("id");
+		post(id, "approve", Map.of());
+		var task = this.tasks.lease("w", List.of("application.submit")).orElseThrow();
+
+		// Pendant que Chrome travaille, l'utilisateur clique « J'ai envoyé » : le statut quitte APPROVED.
+		post(id, "submitted", Map.of());
+
+		this.tasks.complete(task.id(), task.leaseToken(),
+				Map.of("status", "NEEDS_USER", "reason", "Aucun formulaire de candidature reconnu.", "screenshot", "capture.png"),
+				new dev.acip.aitasks.domain.RunMetadata("chrome", null, "submit.v1", null, 1000L, null, null));
+		this.applications.tick();
+
+		Map<String, Object> app = read(client().get().uri("/api/v1/applications/" + id).retrieve().body(String.class));
+		assertThat(app.get("submissionState")).as("l'échec de Chrome est enregistré").isEqualTo("NEEDS_USER");
+		assertThat(app.get("status")).as("le choix de l'utilisateur n'est pas défait").isEqualTo("SUBMITTED");
+		assertThat(count("SELECT count(*) FROM notification WHERE type = 'SUBMISSION_NEEDS_USER'")).isEqualTo(1);
 	}
 
 	private ResponseEntity<String> post(String id, String action, Map<String, Object> body) {

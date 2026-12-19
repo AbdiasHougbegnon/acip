@@ -27,8 +27,22 @@ public final class OfferPages {
 	private OfferPages() {
 	}
 
+	/** Le site fait-il partie de ceux dont les conditions interdisent la lecture par script (LinkedIn, Indeed, Glassdoor) ? */
+	public static boolean isRestrictedHost(String host) {
+		String h = host == null ? "" : host.toLowerCase(Locale.ROOT);
+		return FORBIDDEN_SITES.stream().anyMatch(site -> h.equals(site) || h.endsWith("." + site));
+	}
+
 	/** Vérifie la forme de l'URL et le site. Lève InvalidOfferException avec un message pour l'utilisateur. */
 	public static URI checkUrl(String raw) {
+		return checkUrl(raw, false);
+	}
+
+	/**
+	 * Comme {@link #checkUrl(String)} ; {@code allowRestricted} (réglage {@code ACIP_ALLOW_RESTRICTED_SITES}) lève le
+	 * refus de LinkedIn, Indeed et Glassdoor. Les protections du site (CAPTCHA, connexion) ne sont jamais contournées.
+	 */
+	public static URI checkUrl(String raw, boolean allowRestricted) {
 		URI uri;
 		try {
 			uri = URI.create(raw.strip());
@@ -45,7 +59,7 @@ public final class OfferPages {
 		}
 		String host = uri.getHost().toLowerCase(Locale.ROOT);
 		for (String site : FORBIDDEN_SITES) {
-			if (host.equals(site) || host.endsWith("." + site)) {
+			if (!allowRestricted && (host.equals(site) || host.endsWith("." + site))) {
 				throw new InvalidOfferException(("Les conditions d'utilisation de %s interdisent la lecture automatique "
 						+ "de ses pages : copie le texte de l'offre et colle-le.").formatted(site));
 			}

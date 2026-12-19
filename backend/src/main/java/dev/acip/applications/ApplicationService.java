@@ -336,7 +336,8 @@ public class ApplicationService {
 			.query(Long.class)
 			.single();
 		var task = this.tasks.enqueue("application.submit", Map.of("applicationId", id.toString(), "url", app.offerUrl(),
-				"values", values, "files", files, "clickSubmit", this.clickSubmit, "acceptConsent", this.acceptConsent),
+				"values", values, "files", files, "clickSubmit", this.clickSubmit, "acceptConsent", this.acceptConsent,
+				"allowRestricted", this.offers.allowsRestrictedSites()),
 				9, "submit-" + id + "-" + attempt).task();
 		this.jdbc.sql("""
 				UPDATE application SET submission_task_id = :task, submission_state = 'QUEUED', submission_report = NULL,
@@ -348,9 +349,9 @@ public class ApplicationService {
 		return get(id);
 	}
 
-	private static boolean forbiddenSite(String url) {
+	private boolean forbiddenSite(String url) {
 		try {
-			dev.acip.offers.application.OfferPages.checkUrl(url);
+			this.offers.checkUrl(url);
 			return false;
 		}
 		catch (dev.acip.offers.application.InvalidOfferException ex) {
@@ -401,7 +402,7 @@ public class ApplicationService {
 	public void followSubmissions() {
 		List<Map<String, Object>> pending = this.jdbc.sql("""
 				SELECT a.id, a.submission_task_id FROM application a
-				WHERE a.submission_state = 'QUEUED' AND a.status = 'APPROVED'""")
+				WHERE a.submission_state = 'QUEUED' AND a.submission_task_id IS NOT NULL""")
 			.query()
 			.listOfRows();
 		for (Map<String, Object> row : pending) {
@@ -420,9 +421,25 @@ public class ApplicationService {
 				continue;
 			}
 			JsonNode result = this.json.readTree(task.resultJson());
+			// Le résultat est toujours enregistré et signalé, même si l'utilisateur a changé le statut entre-temps
+			// (par exemple en cliquant « J'ai envoyé » pendant que Chrome travaillait).
+			if (get(id).status() != Status.APPROVED) {
+				boolean sent = "SUBMITTED".equals(result.path("status").asString(""));
+				report(id, sent ? "DONE" : "NEEDS_USER", this.json.convertValue(result, Map.class));
+				Application app = get(id);
+				this.notifications.notify("SUBMISSION_NEEDS_USER",
+						(sent ? "Chrome a aussi envoyé : " : "L'envoi automatique n'a pas abouti : ") + label(app),
+						(sent ? "Vérifie que l'offre ne reçoit pas deux candidatures. "
+								: result.path("reason").asString("Action requise.")
+										+ " Tu avais déjà marqué cette candidature comme envoyée : vérifie que c'est vrai. ")
+								+ "Détail dans la fiche.",
+						"/candidatures/" + id, "submit-late-" + task.id());
+				this.tasks.cancelAndScrub(task.id(), null);
+				continue;
+			}
 			if ("SUBMITTED".equals(result.path("status").asString(""))) {
 				report(id, "DONE", this.json.convertValue(result, Map.class));
-				String proof = "Chrome : " + result.path("confirmation").asString("confirmation reçue")
+				String proof ="Chrome : " + result.path("confirmation").asString("confirmation reçue")
 						+ (result.path("screenshot").isString() ? " (capture : " + result.path("screenshot").asString("") + ")" : "");
 				submitted(id, "CHROME", proof);
 			}

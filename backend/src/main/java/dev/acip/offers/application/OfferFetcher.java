@@ -40,23 +40,39 @@ public class OfferFetcher {
 
 	private final JsonMapper json;
 
-	public OfferFetcher(UploadReader reader, JsonMapper json) {
+	private final boolean allowRestricted;
+
+	public OfferFetcher(UploadReader reader, JsonMapper json,
+			@org.springframework.beans.factory.annotation.Value("${acip.allow-restricted-sites:false}") boolean allowRestricted) {
 		this.reader = reader;
 		this.json = json;
+		this.allowRestricted = allowRestricted;
+	}
+
+	/** LinkedIn, Indeed et Glassdoor sont-ils autorisés (réglage de l'utilisateur) ? */
+	public boolean allowsRestricted() {
+		return this.allowRestricted;
+	}
+
+	public URI checkUrl(String rawUrl) {
+		return OfferPages.checkUrl(rawUrl, this.allowRestricted);
 	}
 
 	public String fetchText(String rawUrl) {
-		URI uri = OfferPages.checkUrl(rawUrl);
+		URI uri = checkUrl(rawUrl);
 		for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			checkPublicHost(uri.getHost());
-			checkRobots(uri);
+			// robots.txt est respecté partout, sauf sur les sites restreints que l'utilisateur a choisi d'autoriser.
+			if (!(this.allowRestricted && OfferPages.isRestrictedHost(uri.getHost()))) {
+				checkRobots(uri);
+			}
 			HttpResponse<InputStream> response = get(uri, "text/html,application/xhtml+xml,application/pdf;q=0.9");
 			int status = response.statusCode();
 			if (status >= 300 && status < 400) {
 				String location = response.headers().firstValue("Location").orElseThrow(
 						() -> new InvalidOfferException("Redirection sans destination."));
 				close(response);
-				uri = OfferPages.checkUrl(uri.resolve(location).toString());
+				uri = checkUrl(uri.resolve(location).toString());
 				continue;
 			}
 			if (status != 200) {

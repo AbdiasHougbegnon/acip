@@ -5,7 +5,7 @@ ciblés, les fait passer par 10 tests ATS avec une boucle d'optimisation, puis s
 ta validation. Toute l'IA tourne **en local avec Ollama** : aucune donnée personnelle n'est envoyée à un fournisseur
 de modèle.
 
-> **État : étapes I0 à I8 développées et testées** (critères d'acceptation A à P en tests de bout en bout). Restent à
+> **État : étapes I0 à I8 développées et testées** (critères d'acceptation A à R en tests de bout en bout ; pour R, la vérification sur une vraie offre reste à faire). Restent à
 > faire par l'utilisateur : créer la clé La bonne alternance, configurer IMAP/SMTP, et renseigner l'ATS des
 > entreprises suivies. Voir « Ce qui reste » plus bas.
 
@@ -24,7 +24,8 @@ de modèle.
 6. **Approbation** : notification, 35 minutes pour décider, rappel ; sans réponse rien n'est envoyé. Valider fige
    les documents.
 7. **Soumission dans Chrome** (profil dédié) : remplissage, envoi, lecture de la confirmation. CAPTCHA, connexion,
-   consentement ou champ inconnu rendent la main. LinkedIn et Indeed ne sont jamais automatisés. Si l'offre
+   consentement ou champ inconnu rendent la main. LinkedIn, Indeed et Glassdoor sont refusés par défaut ;
+   `ACIP_ALLOW_RESTRICTED_SITES=true` les autorise (à tes risques, voir plus bas). Si l'offre
    demande un envoi par e-mail, le dossier part depuis ton SMTP.
 8. **Suivi** : réponses, entretiens, historique ; **prérequis à maîtriser avant l'entretien**, avec cases à cocher et
    progression. **Mode laboratoire** : profil entièrement fictif pour étudier les tests ATS, jamais envoyé.
@@ -101,8 +102,12 @@ Chaîne complète réelle sur une offre anonymisée (collecte manuelle, dossier 
 - Ton identité est masquée avant tout appel au modèle et remise par le code.
 - Le backend n'écoute que sur `127.0.0.1` ; l'API du worker exige un jeton ; toute écriture sur l'API publique exige
   l'en-tête `X-Requested-By`.
-- Conditions des plateformes respectées : pas de collecte ni de remplissage automatisés sur LinkedIn, Indeed et
-  Glassdoor, aucun contournement de CAPTCHA, robots.txt lu pour les pages importées.
+- Conditions des plateformes : par défaut, pas de collecte ni de remplissage automatisés sur LinkedIn, Indeed et
+  Glassdoor. `ACIP_ALLOW_RESTRICTED_SITES=true` lève ce refus pour un usage personnel ; leurs conditions
+  l'interdisent, le site peut suspendre le compte utilisé. Sur ces trois sites seulement, `robots.txt` est alors
+  ignoré ; il reste lu partout ailleurs. L'import d'une annonce par lien se fait alors dans le Chrome d'ACIP
+  (fenêtre visible, tes connexions du profil `data/chrome-profile`) ; une vérification anti-robot ou une page de
+  connexion attend que tu la valides toi-même, jamais contournée. Les alertes e-mail n'ouvrent pas Chrome.
 
 ## Ce qui reste
 

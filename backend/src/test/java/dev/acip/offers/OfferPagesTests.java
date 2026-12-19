@@ -14,6 +14,24 @@ class OfferPagesTests {
 	private final JsonMapper json = JsonMapper.builder().build();
 
 	@Test
+	void onlyLinkedinIndeedAndGlassdoorAreRestrictedHosts() {
+		assertThat(OfferPages.isRestrictedHost("fr.indeed.com")).isTrue();
+		assertThat(OfferPages.isRestrictedHost("www.linkedin.com")).isTrue();
+		assertThat(OfferPages.isRestrictedHost("glassdoor.fr")).isTrue();
+		assertThat(OfferPages.isRestrictedHost("www.hellowork.com")).isFalse();
+		assertThat(OfferPages.isRestrictedHost("notindeed.com")).isFalse();
+	}
+
+	@Test
+	void restrictedSitesAreAcceptedOnlyWhenTheUserAllowsThem() {
+		assertThat(OfferPages.checkUrl("https://www.linkedin.com/jobs/view/123", true).getHost())
+			.isEqualTo("www.linkedin.com");
+		assertThat(OfferPages.checkUrl("https://fr.indeed.com/viewjob?jk=abc", true).getHost()).isEqualTo("fr.indeed.com");
+		assertThatThrownBy(() -> OfferPages.checkUrl("ftp://www.linkedin.com/x", true))
+			.isInstanceOf(InvalidOfferException.class);
+	}
+
+	@Test
 	void sitesThatForbidAutomatedReadingAreRefusedWithAClearMessage() {
 		assertThatThrownBy(() -> OfferPages.checkUrl("https://www.linkedin.com/jobs/view/123"))
 			.isInstanceOf(InvalidOfferException.class)

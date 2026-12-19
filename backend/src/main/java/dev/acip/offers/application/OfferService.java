@@ -71,7 +71,86 @@ public class OfferService {
 	}
 
 	public Imported fromUrl(String url) {
-		return save(Source.URL, OfferPages.checkUrl(url).toString(), null, this.fetcher.fetchText(url));
+		return fromUrl(url, true);
+	}
+
+	/**
+	 * Importe une offre par son adresse. Pour LinkedIn, Indeed et Glassdoor (si l'utilisateur les a autorisés), la page
+	 * est lue par le Chrome d'ACIP avec ses connexions ({@code allowBrowser}) ; les imports automatiques (alertes
+	 * e-mail) passent {@code false} pour ne jamais ouvrir de fenêtre sans que l'utilisateur l'ait demandé.
+	 */
+	public Imported fromUrl(String url, boolean allowBrowser) {
+		java.net.URI uri = this.fetcher.checkUrl(url);
+		if (allowBrowser && this.fetcher.allowsRestricted() && OfferPages.isRestrictedHost(uri.getHost())) {
+			String target = normalizedRestrictedUrl(uri);
+			return save(Source.URL, target, null, readInChrome(target));
+		}
+		return save(Source.URL, uri.toString(), null, this.fetcher.fetchText(url));
+	}
+
+	private static final java.util.regex.Pattern INDEED_SELECTED_JOB = java.util.regex.Pattern
+		.compile("[?&]vjk=([0-9a-fA-F]+)");
+
+	/** Une page de recherche Indeed qui désigne une annonce (vjk) devient le lien direct de cette annonce. */
+	public static String normalizedRestrictedUrl(java.net.URI uri) {
+		String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+		var selected = INDEED_SELECTED_JOB.matcher(uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+		if ((host.equals("indeed.com") || host.contains("indeed.")) && !uri.getPath().startsWith("/viewjob")
+				&& selected.find()) {
+			return "https://" + uri.getHost() + "/viewjob?jk=" + selected.group(1);
+		}
+		return uri.toString();
+	}
+
+	// Laisse le temps de se connecter dans la fenêtre (code reçu par e-mail) avant que la lecture n'abandonne.
+	static final java.time.Duration CHROME_READ_TIMEOUT = java.time.Duration.ofSeconds(270);
+
+	/** Fait lire la page par le worker (Chrome visible) et attend le résultat ; en extrait le texte de l'annonce. */
+	private String readInChrome(String url) {
+		var task = this.tasks.enqueue("offer.fetch", java.util.Map.of("url", url, "waitSeconds", 240), 10,
+				"offer-fetch-" + UUID.randomUUID()).task();
+		long deadline = System.nanoTime() + CHROME_READ_TIMEOUT.toNanos();
+		try {
+			while (System.nanoTime() < deadline) {
+				var current = this.tasks.get(task.id());
+				switch (current.status()) {
+					case DONE -> {
+						var result = this.json.readTree(current.resultJson());
+						if (!"OK".equals(result.path("status").asString(""))) {
+							throw new InvalidOfferException(result.path("reason").asString("Chrome n'a pas pu lire la page.")
+									+ " Si une vérification s'affiche dans la fenêtre d'ACIP, valide-la puis réessaie ; sinon colle le texte de l'offre.");
+						}
+						return OfferPages.extractText(result.path("html").asString(""),
+								result.path("finalUrl").asString(url), this.json);
+					}
+					case DEAD -> throw new InvalidOfferException(
+							"Chrome n'a pas pu lire la page (" + current.lastError() + ") : colle le texte de l'offre.");
+					default -> {
+					}
+				}
+				try {
+					Thread.sleep(1000);
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+					throw new InvalidOfferException("Lecture interrompue.");
+				}
+			}
+			throw new InvalidOfferException("Chrome n'a pas répondu en %d minutes : le worker tourne-t-il ? Sinon colle le texte de l'offre."
+				.formatted(CHROME_READ_TIMEOUT.toMinutes()));
+		}
+		finally {
+			this.tasks.cancelAndScrub(task.id(), null);
+		}
+	}
+
+	/** Vérifie l'adresse d'une offre selon le réglage « sites restreints » de l'utilisateur. */
+	public java.net.URI checkUrl(String url) {
+		return this.fetcher.checkUrl(url);
+	}
+
+	public boolean allowsRestrictedSites() {
+		return this.fetcher.allowsRestricted();
 	}
 
 	/** Offre collectée automatiquement (connecteur ou alerte e-mail) : texte déjà extrait, lien vers l'annonce. */

@@ -1,0 +1,24 @@
+{
+  "applicationId": "00000000-0000-4000-8000-000000000001",
+  "url": "https://exemple.org/offre",
+  "values": {
+    "firstName": "Alex",
+    "lastName": "Démo",
+    "email": "alex@example.org",
+    "phone": "0600000000",
+    "address": "1 rue de l'Exemple",
+    "city": "Paris",
+    "postalCode": "75008",
+    "linkedin": "https://www.linkedin.com/in/alex-demo",
+    "github": "https://github.com/alex-demo",
+    "portfolio": "https://alex-demo.example.org",
+    "letter": "Bonjour, je souhaite rejoindre votre équipe en alternance."
+  },
+  "files": {
+    "cv": "/internal/applications/00000000-0000-4000-8000-000000000001/cv.pdf",
+    "letter": "/internal/applications/00000000-0000-4000-8000-000000000001/letter.pdf"
+  },
+  "clickSubmit": true,
+  "acceptConsent": false,
+  "allowRestricted": false
+}

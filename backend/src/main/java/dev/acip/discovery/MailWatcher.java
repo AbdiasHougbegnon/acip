@@ -68,10 +68,14 @@ public class MailWatcher {
 
 	private final String folder;
 
+	/** « imaps » (chiffré, par défaut) ; « imap » seulement pour le serveur de test des critères d'acceptation. */
+	private final String protocol;
+
 	public MailWatcher(JdbcClient jdbc, OfferService offers, NotificationService notifications, DiscoveryService discovery,
 			@Value("${acip.imap.host:}") String host, @Value("${acip.imap.port:993}") int port,
 			@Value("${acip.imap.user:}") String user, @Value("${acip.imap.password:}") String password,
-			@Value("${acip.imap.folder:INBOX}") String folder) {
+			@Value("${acip.imap.folder:INBOX}") String folder, @Value("${acip.imap.ssl:true}") boolean ssl) {
+		this.protocol = ssl ? "imaps" : "imap";
 		this.jdbc = jdbc;
 		this.offers = offers;
 		this.notifications = notifications;
@@ -96,11 +100,11 @@ public class MailWatcher {
 		List<Mail> mails = new ArrayList<>();
 		List<String> ids = new ArrayList<>();
 		Properties props = new Properties();
-		props.put("mail.store.protocol", "imaps");
-		props.put("mail.imaps.ssl.checkserveridentity", "true");
-		props.put("mail.imaps.connectiontimeout", "15000");
-		props.put("mail.imaps.timeout", "30000");
-		try (Store store = Session.getInstance(props).getStore("imaps")) {
+		props.put("mail.store.protocol", this.protocol);
+		props.put("mail." + this.protocol + ".ssl.checkserveridentity", "true");
+		props.put("mail." + this.protocol + ".connectiontimeout", "15000");
+		props.put("mail." + this.protocol + ".timeout", "30000");
+		try (Store store = Session.getInstance(props).getStore(this.protocol)) {
 			store.connect(this.host, this.port, this.user, this.password);
 			Folder inbox = store.getFolder(this.folder);
 			inbox.open(Folder.READ_ONLY);
@@ -164,7 +168,7 @@ public class MailWatcher {
 				List<String> manual = new ArrayList<>();
 				for (String link : MailAlerts.offerLinks(mail).stream().limit(MAX_LINKS_PER_MAIL).toList()) {
 					try {
-						if (this.offers.fromUrl(link).created()) {
+						if (this.offers.fromUrl(link, false).created()) {
 							created++;
 						}
 					}
@@ -181,7 +185,7 @@ public class MailWatcher {
 				}
 				if (!manual.isEmpty()) {
 					this.notifications.notify("MANUAL_OFFER", "Alerte à ouvrir toi-même : " + mail.subject(),
-							"Ces sites interdisent la lecture automatique (" + String.join(", ", new LinkedHashSet<>(manual))
+							"Ces sites n'ont pas pu être lus automatiquement (" + String.join(", ", new LinkedHashSet<>(manual))
 									+ ") : ouvre l'alerte, puis colle le texte de l'offre dans l'onglet Offres.",
 							"/offres", "mail-manual-" + messageId);
 				}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Job Application for Systems Apprentice | Exemple Corp</title></head>
+<body>
+<h1>Systems Apprentice (alternance)</h1>
+<form id="application-form" onsubmit="event.preventDefault(); document.body.innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';">
+  <div class="field"><label for="first_name">First Name *</label><input id="first_name" name="first_name" required></div>
+  <div class="field"><label for="last_name">Last Name *</label><input id="last_name" name="last_name" required></div>
+  <div class="field"><label for="email">Email *</label><input id="email" name="email" type="text" required aria-required="true"></div>
+  <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" type="text"></div>
+  <fieldset><legend>Resume/CV *</legend><input id="resume" type="file" required></fieldset>
+  <fieldset><legend>Cover Letter</legend><input id="cover_letter" type="file"></fieldset>
+  <div class="field"><label for="linkedin">LinkedIn Profile</label><input id="linkedin" name="linkedin" type="text"></div>
+  <button type="submit" class="btn">Submit Application</button>
+</form>
+</body></html>

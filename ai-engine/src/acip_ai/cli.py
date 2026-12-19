@@ -66,10 +66,14 @@ def worker_main() -> None:
         sys.exit("ACIP_WORKER_TOKEN manquant : lance scripts/setup.ps1 pour créer .env.")
     ollama = OllamaClient(settings.ollama_url)
     backend = BackendClient(settings.acip_backend_url, settings.acip_worker_token.get_secret_value())
-    worker = Worker(settings, backend, ollama, PIPELINES, _guard(ollama, settings))
+    guard = _guard(ollama, settings)
+    worker = Worker(settings, backend, ollama, PIPELINES, guard)
+    # Voie séparée pour l'envoi dans Chrome : « Valider » ne doit pas attendre la fin d'un CV en cours.
+    submit_lane = Worker(settings, backend, ollama, PIPELINES, guard, lane="submit")
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    threading.Thread(target=submit_lane.run_forever, args=(stop,), name="submit-lane", daemon=True).start()
     worker.run_forever(stop)
 
 

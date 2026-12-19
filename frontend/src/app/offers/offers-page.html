@@ -32,7 +32,7 @@
         @case ('url') {
           <input type="text" class="offer-input" aria-label="Adresse de l'offre" placeholder="https://carrieres.exemple.fr/offres/…"
                  [value]="url()" (input)="url.set($any($event.target).value)" />
-          <p class="small muted">Site carrières, La Bonne Alternance, France Travail… Pour LinkedIn et Indeed, colle le texte : leurs conditions interdisent la lecture automatique.</p>
+          <p class="small muted">Site carrières, La Bonne Alternance, France Travail… LinkedIn, Indeed et Glassdoor : activer ACIP_ALLOW_RESTRICTED_SITES dans .env ; sinon, colle le texte de l'offre.</p>
           <button type="button" class="primary" [disabled]="busy() || url().trim().length === 0" (click)="submit()">
             {{ busy() ? 'Lecture de la page…' : 'Lire et analyser' }}
           </button>

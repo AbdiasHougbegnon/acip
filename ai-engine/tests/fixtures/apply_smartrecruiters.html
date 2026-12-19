@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Alternance Systèmes | Exemple SA - SmartRecruiters</title></head>
+<body>
+<h1>Alternance Systèmes et réseaux</h1>
+<button type="button" id="open" onclick="document.getElementById('apply').hidden = false; this.hidden = true;">Postuler</button>
+<form id="apply" hidden onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Merci pour votre candidature, elle a bien été reçue.</p>';">
+  <label for="a">Prénom *</label><input id="a" name="firstName" required>
+  <label for="b">Nom de famille *</label><input id="b" name="lastName" required>
+  <label for="c">Adresse e-mail *</label><input id="c" name="email" type="email" required>
+  <label for="d">Numéro de téléphone</label><input id="d" name="phone" type="tel">
+  <label for="e">Ville</label><input id="e" name="city">
+  <label for="f">CV *</label><input id="f" type="file" required>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+</body></html>

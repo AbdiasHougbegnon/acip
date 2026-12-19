@@ -67,10 +67,14 @@ acip:
   lba:
     # Clé d'API La bonne alternance (compte gratuit sur api.apprentissage.beta.gouv.fr). Vide = source inactive.
     token: ${ACIP_LBA_TOKEN:}
+  # LinkedIn, Indeed, Glassdoor : par défaut refusés (leurs conditions interdisent la lecture et le remplissage par
+  # script). Mettre true à tes risques : le site peut suspendre ton compte. CAPTCHA et connexion ne sont jamais contournés.
+  allow-restricted-sites: ${ACIP_ALLOW_RESTRICTED_SITES:false}
   imap:
     # Lecture des alertes d'offres et des réponses (lecture seule, mot de passe d'application). Vide = inactif.
     host: ${ACIP_IMAP_HOST:}
     port: ${ACIP_IMAP_PORT:993}
+    ssl: ${ACIP_IMAP_SSL:true}
     user: ${ACIP_IMAP_USER:}
     password: ${ACIP_IMAP_PASSWORD:}
   discovery:
