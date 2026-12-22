@@ -60,3 +60,23 @@ def clean_offer_title(offer_title: str) -> str:
         clean,
         flags=re.IGNORECASE,
     ).strip()
+
+
+def _words(value: str) -> list[str]:
+    decomposed = unicodedata.normalize("NFKD", value.casefold())
+    return re.findall(r"[^\W_]+", "".join(c for c in decomposed if not unicodedata.combining(c)))
+
+
+def has_term(text: str, term: str) -> bool:
+    """Le terme figure-t-il dans le texte ? Un terme court (« IA », « AST », « CI/CD ») doit être un mot entier :
+    sans cela, « AST » serait trouvé dans « infrastructures » et « IA » dans « média »."""
+    key = _fold(term)
+    if not key:
+        return False
+    if len(key) > 4:
+        return key in _fold(text)
+    words = _words(text)
+    span = max(1, len(_words(term)))
+    return any(
+        "".join(words[i : i + n]) in (key, key + "s") for n in {1, span} for i in range(len(words) - n + 1)
+    )

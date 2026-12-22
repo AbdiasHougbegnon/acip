@@ -24,7 +24,7 @@ const POLL_MS = 5000
 
 const SECTION_LABELS: Record<Section, string> = {
   identity: 'Identité',
-  preferences: 'Alternance recherchée',
+  preferences: 'Recherche',
   education: 'Formations',
   certifications: 'Certifications',
   experiences: 'Expériences',

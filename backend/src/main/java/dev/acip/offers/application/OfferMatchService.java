@@ -49,6 +49,9 @@ public class OfferMatchService {
 	}
 
 	/** Renvoie la correspondance à jour pour une offre analysée, en lançant le calcul s'il manque ou s'il a vieilli. */
+	/** Avant les analyses (5) : la comparaison dure quelques secondes, et une bonne offre n'attend pas toute la file. */
+	private static final int PRIORITY = 6;
+
 	public Optional<Match> forOffer(JobOffer offer) {
 		if (offer.status() != JobOffer.Status.ANALYZED || offer.analysisJson() == null) {
 			return Optional.empty();
@@ -76,7 +79,7 @@ public class OfferMatchService {
 				this.json.convertValue(profile.data(), Map.class), "analysis",
 				this.json.readValue(offer.analysisJson(), Map.class));
 		AiTask task = this.tasks
-			.enqueue(TASK_TYPE, payload, 4, "match-" + offer.id() + "-p" + profile.version() + "-a" + offer.analysisTaskId())
+			.enqueue(TASK_TYPE, payload, PRIORITY, "match-" + offer.id() + "-p" + profile.version() + "-a" + offer.analysisTaskId())
 			.task();
 		this.jdbc.sql("""
 				INSERT INTO offer_match (offer_id, profile_version, analysis_task_id, status, task_id)

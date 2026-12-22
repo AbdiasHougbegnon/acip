@@ -72,6 +72,8 @@ public class OfferApiTests {
 		assertThat(created.getStatusCode().value()).isEqualTo(201);
 		String id = (String) read(created.getBody()).get("id");
 		assertThat(read(created.getBody()).get("status")).isEqualTo("ANALYZING");
+		assertThat(read(created.getBody()).get("title")).as("première ligne de l'annonce, en attendant l'analyse")
+			.isEqualTo(OFFER.strip().lines().findFirst().orElseThrow());
 
 		AiTask leased = this.tasks.lease("w", List.of("offer.analyze")).orElseThrow();
 		assertThat((String) this.tasks.readJson(leased.payloadJson()).get("text")).contains("Exemple SA");
@@ -79,7 +81,8 @@ public class OfferApiTests {
 				"location", "Nanterre", "contractType", "ALTERNANCE", "startDate", "2027-09", "missions",
 				List.of("Développer des API REST"), "requirements",
 				List.of(Map.of("text", "Java", "category", "TECHNIQUE", "mandatory", true, "importance", 3)),
-				"keywords", List.of(Map.of("term", "Java", "weight", 10, "mandatory", true)));
+				"keywords", List.of(Map.of("term", "Java", "weight", 10, "mandatory", true)), "employerTerms",
+				List.of("Programme Orion"));
 		this.tasks.complete(leased.id(), leased.leaseToken(), Map.of("analysis", analysis),
 				new RunMetadata("qwen3.5", null, "offer-analyze.v1", null, 1000L, null, null));
 
@@ -88,6 +91,8 @@ public class OfferApiTests {
 		assertThat(offer.get("status")).isEqualTo("ANALYZED");
 		assertThat(offer.get("company")).isEqualTo("Exemple SA");
 		assertThat(cast(detail.get("analysis")).get("contractType")).isEqualTo("ALTERNANCE");
+		assertThat(cast(detail.get("analysis")).get("employerTerms")).as("gardé pour les tests ATS")
+			.isEqualTo(List.of("Programme Orion"));
 
 		ResponseEntity<String> again = post(Map.of("text", "  " + OFFER + "\n\n"));
 		assertThat(again.getStatusCode().value()).as("même texte : pas de doublon").isEqualTo(200);

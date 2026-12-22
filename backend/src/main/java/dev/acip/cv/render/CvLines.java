@@ -36,7 +36,10 @@ public final class CvLines {
 				s(alt, "startDate") == null ? null : "Disponible à partir de " + month(s(alt, "startDate")),
 				alt.path("durationMonths").isNumber() ? alt.path("durationMonths").asInt() + " mois" : null);
 		if (rhythm != null) {
-			lines.add(new Line(Kind.CONTACT, "Alternance : " + rhythm));
+			// Un CV généré avant l'ajout de contractType était toujours présenté comme une alternance.
+			String contract = cv.has("contractType") ? contract(s(cv, "contractType")) : "Alternance";
+			boolean named = "Alternance".equals(contract) || "Stage".equals(contract);
+			lines.add(new Line(Kind.CONTACT, named ? contract + " : " + rhythm : rhythm));
 		}
 		if (s(cv, "summary") != null) {
 			lines.add(new Line(Kind.SECTION, "Profil"));

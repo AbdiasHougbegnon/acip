@@ -1,6 +1,6 @@
 # ACIP — Agentic Career Intelligence Platform
 
-Plateforme multi-agents qui trouve des offres d'alternance, prépare pour chacune un CV et une lettre de motivation
+Plateforme multi-agents qui trouve des offres de stage, d'alternance et d'emploi, prépare pour chacune un CV et une lettre de motivation
 ciblés, les fait passer par 10 tests ATS avec une boucle d'optimisation, puis soumet la candidature dans Chrome après
 ta validation. Toute l'IA tourne **en local avec Ollama** : aucune donnée personnelle n'est envoyée à un fournisseur
 de modèle.
@@ -16,7 +16,8 @@ de modèle.
    alertes e-mail lues en IMAP (lecture seule). Dédoublonnage, historique des passages. Sur les sites carrières, le
    filtre garde les contrats (alternance, stage, CDI, CDD) du domaine informatique, réglable dans l'onglet Sources ;
    le lieu se filtre avec « Lieux recherchés » de ton profil (vide : partout, accents et casse ignorés).
-2. **Analyse** de chaque offre (Crew « Job Intelligence ») : missions, exigences, mots-clés ATS pondérés.
+2. **Analyse** de chaque offre (Crew « Job Intelligence ») : missions, exigences, mots-clés ATS pondérés. Les termes propres à
+   l'employeur (directions, sites, programmes) sont mis à part : ils ne deviennent jamais des compétences du CV.
 3. **Correspondance** avec ton profil, par règles explicites (la proximité de sens n'est jamais une preuve), quatre
    scores et une priorité.
 4. **Dossier** pour les offres pertinentes, lancé par le pilote automatique : plan de candidature, CV, lettre

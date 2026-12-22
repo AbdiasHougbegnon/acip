@@ -54,10 +54,18 @@ class OfferController {
 		}
 
 		static OfferSummary of(JobOffer o, Match m) {
-			return new OfferSummary(o.id(), o.source(), o.url(), o.title(), o.company(), o.location(), o.status(),
+			return new OfferSummary(o.id(), o.source(), o.url(), o.title() != null ? o.title() : provisionalTitle(o.rawText()), o.company(), o.location(), o.status(),
 					o.analysisError(), o.createdAt(), m == null ? null : m.status(), m == null ? null : m.fit(),
 					m == null ? null : m.priority());
 		}
+	}
+
+	/** Avant l'analyse, la première ligne de l'annonce : c'est l'intitulé du poste sur presque tous les sites. */
+	static String provisionalTitle(String text) {
+		String first = text == null ? "" : text.lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("")
+			.replaceFirst("(?i)^offre\\s+(?:d')?emploi\\s+(?:(?:cdi|cdd|stage|alternance|int[ée]rim)\\s+)?", "")
+			.replaceFirst("(?i)\\s+-\\s+recrutement par\\b.*$", "");
+		return first.isEmpty() ? null : first.length() <= 120 ? first : first.substring(0, 119).strip() + "…";
 	}
 
 	record OfferDetail(OfferSummary offer, String originalFilename, String text, OfferAnalysis analysis, Match match) {

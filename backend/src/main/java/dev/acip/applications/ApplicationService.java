@@ -375,7 +375,7 @@ public class ApplicationService {
 			var helper = new org.springframework.mail.javamail.MimeMessageHelper(message, true, "UTF-8");
 			helper.setFrom(this.smtpFrom);
 			helper.setTo(to);
-			String title = app.offerTitle() == null ? "alternance" : app.offerTitle();
+			String title = app.offerTitle() == null ? "votre offre" : app.offerTitle();
 			helper.setSubject("Candidature : " + title);
 			JsonNode letter = app.sentDocuments().path("letter");
 			StringBuilder body = new StringBuilder(letter.path("salutation").asString("Madame, Monsieur,")).append("\n\n");

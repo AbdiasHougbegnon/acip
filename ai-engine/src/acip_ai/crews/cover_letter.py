@@ -17,11 +17,12 @@ from crewai import Agent, Crew, Process, Task
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from ..keywords import CONTRACT_LABEL, cv_plain, is_student, offer_contract, without_seniority
 from ..llm import PipelineError, TaskContext
-from ..text import _fold, clean_offer_title, without_long_dashes
+from ..text import clean_offer_title, has_term, without_long_dashes
 from .ollama_llm import OllamaCrewLLM
 
-PROMPT_VERSION = "letter-generate.v1"
+PROMPT_VERSION = "letter-generate.v2"
 ROLE = "redaction_cv"
 
 SALUTATION = "Madame, Monsieur,"
@@ -60,7 +61,9 @@ Règles :
   poste.
 - Paragraphe 2 : les expériences et compétences du CV qui répondent aux missions, avec les mots-clés exacts de
   l'offre. N'affirme AUCUNE compétence absente du CV.
-- Paragraphe 3 : ce que le candidat apportera à l'équipe pendant l'alternance.
+- Paragraphe 3 : ce que le candidat apportera à l'équipe.
+- {contract}
+- Ne recopie ni sigle interne ni nom de direction, de site ou de programme de l'entreprise.
 - Conclusion courte : disponibilité et souhait d'échanger.
 - Ne cite aucun autre nom d'entreprise, ni date, école, diplôme ou certification.
 - Français professionnel, naturel, à la première personne, sans superlatifs.
@@ -89,6 +92,7 @@ def write(
     cv: dict[str, Any],
     fixes: list[str] | None = None,
     title: str | None = None,
+    contract: str | None = None,
 ) -> tuple[LetterText, list[Any], str]:
     route = ctx.route(ROLE)
     llm = OllamaCrewLLM.for_route(ctx, route, num_ctx=12_288, num_predict=1536)
@@ -105,6 +109,7 @@ def write(
         description=LETTER_DESCRIPTION.replace("{offer}", offer_brief)
         .replace("{cv}", cv_brief(cv))
         .replace("{fixes}", "\n".join(f"- {f}" for f in fixes or []) or "aucune")
+        .replace("{contract}", contract_rule(contract))
         .replace("{title}", title or cv.get("title") or "le poste"),
         expected_output="Les paragraphes de la lettre au format JSON demandé.",
         agent=writer,
@@ -117,13 +122,32 @@ def write(
     return text, llm.calls, route.model
 
 
+def contract_rule(contract: str | None) -> str:
+    """La consigne de contrat donnée aux agents : l'appli sert pour un stage, une alternance ou un emploi."""
+    if contract == "ALTERNANCE":
+        return "Le contrat est une alternance."
+    if contract is None:
+        return "L'offre ne précise pas le type de contrat : n'en cite aucun."
+    return f"Le contrat est : {CONTRACT_LABEL[contract]}. N'écris jamais « alternance » ni « alternant »."
+
+
+def _subject(title: str | None, contract: str | None) -> str:
+    prefix = {"ALTERNANCE": "Candidature en alternance", "STAGE": "Candidature pour un stage"}.get(
+        contract or "", "Candidature"
+    )
+    return f"{prefix} : {title}" if title else prefix
+
+
 def assemble_letter(
     profile: dict[str, Any], analysis: dict[str, Any], cv: dict[str, Any], text: LetterText
 ) -> dict[str, Any]:
     """Le code construit la lettre : en-tête et formules depuis le profil et l'offre, paragraphes contrôlés."""
     from .cv_generation import fact_checks
 
+    student = is_student(profile.get("education"), datetime.now(UTC).strftime("%Y-%m"))
     paragraphs = [without_long_dashes(p).strip() for p in text.paragraphs if p and p.strip()][:5]
+    if student:
+        paragraphs = [without_seniority(p) for p in paragraphs]
     identity = profile.get("identity") or {}
     company = analysis.get("company")
     title = clean_offer_title(analysis.get("title") or "") or cv.get("title")
@@ -134,7 +158,7 @@ def assemble_letter(
         },
         "recipient": {"company": company, "location": analysis.get("location")},
         "date": datetime.now(UTC).date().isoformat(),
-        "subject": f"Candidature en alternance : {title}" if title else "Candidature en alternance",
+        "subject": _subject(title, offer_contract(analysis)),
         "salutation": SALUTATION,
         "paragraphs": paragraphs,
         "closing": CLOSING,
@@ -171,11 +195,5 @@ def letter_fixes(report: dict[str, Any]) -> list[str]:
 
 def letter_terms_outside_cv(letter: dict[str, Any], cv: dict[str, Any], keywords: list[str]) -> list[str]:
     """Mots-clés de l'offre affirmés par la lettre mais absents du CV : incohérence à corriger."""
-    body = _fold(letter.get("body") or "")
-    cv_text = _fold(
-        json.dumps(
-            {k: cv.get(k) for k in ("title", "summary", "experiences", "projects", "skills")},
-            ensure_ascii=False,
-        )
-    )
-    return [k for k in keywords if _fold(k) in body and _fold(k) not in cv_text]
+    body, cv_text = letter.get("body") or "", cv_plain(cv)
+    return [k for k in keywords if has_term(body, k) and not has_term(cv_text, k)]

@@ -8,7 +8,6 @@ Ces tests simulent des comportements courants des logiciels de recrutement ; ils
 et ne garantissent pas qu'un vrai ATS retiendra le CV.
 """
 
-import json
 import math
 import re
 from datetime import UTC, datetime
@@ -17,11 +16,21 @@ from typing import Any
 from ..contracts import LeasedTask
 from ..crews.job_intelligence import GENERIC_TERMS
 from ..facts import _level
+from ..keywords import (
+    SENIORITY,
+    clean_term,
+    cv_plain,
+    expected_keywords,
+    is_phrase,
+    is_student,
+    offer_contract,
+    wrong_contract,
+)
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold, clean_offer_title
+from ..text import _fold, _unique, clean_offer_title, has_term
 
 TASK_TYPE = "ats.evaluate"
-PROMPT_VERSION = "ats.v1"
+PROMPT_VERSION = "ats.v2"
 ROLE = "embeddings"
 THRESHOLD = 75
 SEMANTIC = 0.50
@@ -84,6 +93,13 @@ def cv_passages(cv: dict[str, Any]) -> list[dict[str, Any]]:
                 "text": f"{g.get('category')} : {', '.join(g.get('items') or [])}",
             }
         )
+    # Un recruteur lit aussi les langues et les diplômes : une exigence de langue se prouve là, pas par une réalisation.
+    for lang in cv.get("languages") or []:
+        text = " ".join(str(x) for x in (lang.get("name"), lang.get("level")) if x)
+        out.append({"section": "languages", "id": lang.get("name"), "text": text})
+    for ed in cv.get("education") or []:
+        text = " ".join(str(ed[k]) for k in ("degree", "program", "specialty", "degreeLevel") if ed.get(k))
+        out.append({"section": "education", "id": ed.get("id"), "text": text})
     return [p for p in out if p["text"].strip()]
 
 
@@ -100,22 +116,17 @@ def evaluate(
     missions = analysis.get("missions") or []
     n_req, n_mis = len(requirements), len(missions)
     req_vec, mis_vec, pas_vec = vectors[:n_req], vectors[n_req : n_req + n_mis], vectors[n_req + n_mis :]
-    cv_text = _fold(
-        json.dumps(
-            {k: cv.get(k) for k in ("title", "summary", "experiences", "projects", "skills")},
-            ensure_ascii=False,
-        )
-    )
+    cv_text, keywords = cv_plain(cv), expected_keywords(analysis)
     tests = [
         t1_extraction(cv, rendered),
-        t2_keywords(analysis, cv_text, _cv_level(cv)),
+        t2_keywords(keywords, cv_text, _cv_level(cv)),
         t3_semantic(requirements, req_vec, passages, pas_vec),
-        t4_technical(requirements, analysis.get("keywords") or [], cv),
-        t5_experience(missions, mis_vec, passages, pas_vec, analysis.get("keywords") or []),
+        t4_technical(requirements, keywords, cv),
+        t5_experience(missions, mis_vec, passages, pas_vec, keywords),
         t6_education(requirements, cv),
         t7_format(rendered),
     ]
-    tests.append(t8_relevance(tests, passages, pas_vec, req_vec, analysis.get("keywords") or []))
+    tests.append(t8_relevance(tests, passages, pas_vec, req_vec, keywords, credibility(cv, analysis)))
     tests.append(t9_letter(cv, analysis, letter))
     tests.append(t10_criteria(match))
     applicable = [t for t in tests if t["applicable"]]
@@ -198,19 +209,19 @@ def t1_extraction(cv: dict[str, Any], rendered: dict[str, Any]) -> dict[str, Any
     )
 
 
-def t2_keywords(analysis: dict[str, Any], cv_text: str, cv_level: int | None = None) -> dict[str, Any]:
+def t2_keywords(expected: list[dict[str, Any]], cv_text: str, cv_level: int | None = None) -> dict[str, Any]:
     # Un niveau de diplôme (« Bac +3 ») est couvert si le CV affiche ce niveau ou plus ; un terme générique
     # (« Alternance ») ne distingue aucun candidat : il ne compte pas.
     keywords = [
         k
-        for k in analysis.get("keywords") or []
+        for k in expected
         if _fold(k["term"]) not in GENERIC_TERMS
         and not (_level(k["term"]) is not None and cv_level is not None and cv_level >= _level(k["term"]))
     ]
     total = sum(k["weight"] for k in keywords)
     if not total:
         return _test("T2", 100, "Aucun mot-clé pondéré dans l'offre", [])
-    missing = [k for k in keywords if _fold(k["term"]) not in cv_text]
+    missing = [k for k in keywords if not has_term(cv_text, k["term"])]
     score = 100 * (total - sum(k["weight"] for k in missing)) / total
     missing_mandatory = [k["term"] for k in missing if k.get("mandatory")]
     if missing_mandatory:
@@ -258,15 +269,21 @@ def t3_semantic(requirements, req_vec, passages, pas_vec) -> dict[str, Any]:
             [],
         )
     total = covered = 0.0
-    uncovered = []
+    n_uncovered = 0
+    uncovered: list[str] = []
+    unprovable: list[str] = []
     for r, rv in zip(requirements, req_vec, strict=False):
         weight = r.get("importance", 1) * (2 if r.get("mandatory") else 1)
         total += weight
         best = max(_cos(rv, pv) for pv in pas_vec)
         if best >= SEMANTIC:
             covered += weight
-        elif r.get("category") not in ("DIPLOME",):
-            uncovered.append(r["text"])
+        else:
+            n_uncovered += 1
+            # Diplôme, langue et qualité ne se corrigent pas par une réalisation : la fabriquer serait absurde.
+            (
+                unprovable if r.get("category") in ("DIPLOME", "LANGUE", "COMPORTEMENTALE") else uncovered
+            ).append(r["text"])
     failures = (
         [
             _failure(
@@ -280,45 +297,69 @@ def t3_semantic(requirements, req_vec, passages, pas_vec) -> dict[str, Any]:
         if uncovered
         else []
     )
+    if unprovable:
+        failures.append(
+            _failure(
+                "Exigences de diplôme, de langue ou de savoir-être non démontrées",
+                False,
+                "À compléter dans ton profil si c'est vrai ; une réalisation inventée n'y répond pas.",
+                None,
+                unprovable[:8],
+            )
+        )
     return _test(
         "T3",
         100 * covered / total if total else 100,
-        f"{len(requirements) - len(uncovered)}/{len(requirements)} exigences couvertes par le sens",
+        f"{len(requirements) - n_uncovered}/{len(requirements)} exigences couvertes par le sens",
         failures,
     )
 
 
+_ONE_IS_ENOUGH = re.compile(r"\b(?:ou|or|etc|équivalente?s?|au moins une?)\b|\.\.\.|…", re.IGNORECASE)
+
+
 def requirement_groups(requirement: dict[str, Any], keywords: list[dict[str, Any]]) -> list[list[str]]:
-    """Termes d'une exigence technique, en groupes : « PowerShell, Python ou Bash » = un groupe, un seul suffit."""
+    """Termes d'une exigence technique, en groupes : « PowerShell, Python ou Bash » = un groupe, un seul suffit.
+
+    Une liste d'exemples (« (PyTorch, JAX, ...) ») est aussi un seul groupe. Une exigence qui ne nomme aucun terme
+    précis ne donne aucun groupe : elle se juge par le sens (T3), jamais en exigeant la phrase entière dans le CV."""
     text = requirement["text"]
-    terms = [k["term"] for k in keywords if _fold(k["term"]) in _fold(text)] or [text]
-    if re.search(r"\b(ou|or)\b", text.lower()):
-        return [terms]
-    return [[t] for t in terms]
+    terms = [k["term"] for k in keywords if has_term(text, k["term"])]
+    for inner in re.findall(r"\(([^()]*)\)", text):
+        terms += [clean_term(t) for t in re.split(r",|;|\bet\b|\bou\b", inner) if len(t.split()) <= 3]
+    terms = terms or [clean_term(text)]
+    terms = [
+        t for t in _unique(terms) if re.search(r"[^\W\d_]", t) and not is_phrase(t) and _level(t) is None
+    ]
+    if not terms:
+        return []
+    return [terms] if _ONE_IS_ENOUGH.search(text) else [[t] for t in terms]
 
 
 def t4_technical(requirements, keywords, cv) -> dict[str, Any]:
     tech = [r for r in requirements if r.get("category") == "TECHNIQUE"]
     if not tech:
         return _test("T4", 100, "Aucune exigence technique", [])
-    skills_text = _fold(" ".join(i for g in cv.get("skills") or [] for i in g.get("items") or []))
-    bullets_text = _fold(
-        " ".join(
-            b
-            for e in [*(cv.get("experiences") or []), *(cv.get("projects") or [])]
-            for b in e.get("bullets") or []
-        )
+    skills_text = "\n".join(i for g in cv.get("skills") or [] for i in g.get("items") or [])
+    bullets_text = "\n".join(
+        b
+        for e in [*(cv.get("experiences") or []), *(cv.get("projects") or [])]
+        for b in e.get("bullets") or []
     )
 
     def present(term: str) -> bool:
-        return _fold(term) in skills_text and _fold(term) in bullets_text
+        return has_term(skills_text, term) and has_term(bullets_text, term)
 
     shares, missing = [], []
     for r in tech:
         groups = requirement_groups(r, keywords)
+        if not groups:
+            continue
         met = [g for g in groups if any(present(t) for t in g)]
         shares.append(len(met) / len(groups))
         missing += [t for g in groups if g not in met for t in g]
+    if not shares:
+        return _test("T4", 100, "Aucune technologie nommée dans les exigences", [])
     full = sum(1 for x in shares if x == 1)
     failures = (
         [
@@ -335,14 +376,14 @@ def t4_technical(requirements, keywords, cv) -> dict[str, Any]:
     )
     return _test(
         "T4",
-        100 * sum(shares) / len(tech),
-        f"{full}/{len(tech)} exigences techniques entièrement présentes dans Compétences et dans une réalisation",
+        100 * sum(shares) / len(shares),
+        f"{full}/{len(shares)} exigences techniques entièrement présentes dans Compétences et dans une réalisation",
         failures,
     )
 
 
 MAIN_MISSIONS = (
-    8  # les offres listent leurs missions principales en premier ; un CV d'alternant n'en couvre pas 18
+    8  # les offres listent leurs missions principales en premier ; un CV d'une page n'en couvre pas 18
 )
 
 
@@ -355,10 +396,8 @@ def t5_experience(missions, mis_vec, passages, pas_vec, keywords) -> dict[str, A
     ]
     covered, uncovered = 0, []
     for m, mv in zip(missions, mis_vec, strict=False):
-        terms = [k["term"] for k in keywords if _fold(k["term"]) in _fold(m)]
-        lexical = (
-            any(all(_fold(x) in _fold(p["text"]) for x in terms) for p, _ in bullets) if terms else False
-        )
+        terms = [k["term"] for k in keywords if has_term(m, k["term"])]
+        lexical = any(all(has_term(p["text"], x) for x in terms) for p, _ in bullets) if terms else False
         semantic = any(_cos(mv, v) >= SEMANTIC for _, v in bullets) if mis_vec else False
         if lexical or semantic:
             covered += 1
@@ -444,23 +483,66 @@ def t7_format(rendered: dict[str, Any]) -> dict[str, Any]:
         )
     score = 100 * sum(checks) / len(checks)
     if pages != 1:
-        score = min(score, 60)  # un CV d'alternant tient sur une page : au-delà, le test échoue
+        score = min(score, 60)  # le CV tient sur une page : au-delà, le test échoue
     return _test(
         "T7", score, f"{pages} page(s), {sum(checks)}/{len(checks)} contrôles de format réussis", failures
     )
 
 
-def t8_relevance(tests, passages, pas_vec, req_vec, keywords) -> dict[str, Any]:
+MAX_SKILLS = 40
+
+
+def credibility(cv: dict[str, Any], analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """Ce qui fait écarter un CV par un recruteur alors qu'un comptage de mots-clés le noterait bien."""
+    skills = [i for g in cv.get("skills") or [] for i in g.get("items") or []]
+    employer = {_fold(t) for t in analysis.get("employerTerms") or []}
+    seen: set[str] = set()
+    repeated = [i for i in skills if _fold(i) in seen or seen.add(_fold(i))]
+    contract = offer_contract(analysis)
+    texts = [cv.get("title") or "", cv.get("summary") or ""]
+    student = is_student(cv.get("education"), datetime.now(UTC).strftime("%Y-%m"))
+    senior = [m.group(0) for t in texts for m in [SENIORITY.search(t)] if m] if student else []
+    found = [
+        (
+            "Vocabulaire de l'employeur présenté comme une compétence",
+            "Retirer ces termes : ils décrivent l'entreprise, pas le candidat.",
+            [i for i in skills if _fold(i) in employer],
+        ),
+        (
+            "Phrases de l'offre recopiées dans les compétences",
+            "Remplacer chaque phrase par un nom court de compétence, ou la retirer.",
+            [i for i in skills if is_phrase(i)],
+        ),
+        ("Compétences répétées", "Citer chaque compétence une seule fois.", repeated),
+        (
+            f"Trop de compétences ({len(skills)})",
+            f"Garder les {MAX_SKILLS} plus utiles pour ce poste au plus.",
+            skills[MAX_SKILLS:],
+        ),
+        (
+            "Le CV parle d'alternance pour une offre qui n'en est pas une",
+            "Retirer « alternance » du titre et de l'accroche.",
+            [t for t in texts if wrong_contract(t, contract)],
+        ),
+        (
+            "Ancienneté non crédible pour un étudiant",
+            "Retirer ces mots du titre et de l'accroche.",
+            senior,
+        ),
+    ]
+    return [_failure(reason, True, hint, "credibility", terms[:12]) for reason, hint, terms in found if terms]
+
+
+def t8_relevance(tests, passages, pas_vec, req_vec, keywords, issues=()) -> dict[str, Any]:
     core = [t["score"] for t in tests if t["id"] in ("T2", "T3", "T4", "T5", "T6")]
     composite = sum(core) / len(core) if core else 0
     bullets = [
         (p, v) for p, v in zip(passages, pas_vec, strict=False) if p["section"] in ("experiences", "projects")
     ]
-    folded_terms = [_fold(k["term"]) for k in keywords]
     relevant = sum(
         1
         for p, v in bullets
-        if any(t in _fold(p["text"]) for t in folded_terms)
+        if any(has_term(p["text"], k["term"]) for k in keywords)
         or (req_vec and max(_cos(v, rv) for rv in req_vec) >= SEMANTIC)
     )
     share = 100 * relevant / len(bullets) if bullets else 0
@@ -477,12 +559,12 @@ def t8_relevance(tests, passages, pas_vec, req_vec, keywords) -> dict[str, Any]:
             )
         ]
     )
-    return _test(
-        "T8",
-        score,
-        f"Moyenne T2 à T6 : {round(composite)} ; {round(share)} % des réalisations liées à l'offre",
-        failures,
-    )
+    detail = f"Moyenne T2 à T6 : {round(composite)} ; {round(share)} % des réalisations liées à l'offre"
+    if issues:
+        # Un CV rempli de mots-clés n'est pas pertinent, quel que soit le nombre de termes retrouvés.
+        score = min(score, 50)
+        detail += f" ; {len(issues)} défaut(s) de crédibilité"
+    return _test("T8", score, detail, [*issues, *failures])
 
 
 def t9_letter(cv, analysis, letter) -> dict[str, Any]:
@@ -491,20 +573,21 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
         return _test("T9", 0, "Lettre de motivation absente", [], applicable=False)
     from ..crews.cover_letter import letter_terms_outside_cv
 
-    text = _fold(letter.get("body") or "")
+    text = letter.get("body") or ""
     words = len((letter.get("body") or "").split())
-    keywords = [k["term"] for k in analysis.get("keywords") or [] if _fold(k["term"]) not in GENERIC_TERMS]
+    keywords = [k["term"] for k in expected_keywords(analysis) if _fold(k["term"]) not in GENERIC_TERMS]
     top = keywords[:10]
-    in_letter = [k for k in top if _fold(k) in text]
+    in_letter = [k for k in top if has_term(text, k)]
     outside = letter_terms_outside_cv(letter, cv, keywords)
     company = analysis.get("company")
     title = clean_offer_title(analysis.get("title") or "")
     title_terms = [w for w in re.findall(r"\w+", title.lower()) if len(w) > 3]
     checks = {
-        "company": not company or _fold(company) in text,
-        "title": not title_terms or sum(_fold(w) in text for w in title_terms) * 2 >= len(title_terms),
+        "company": not company or has_term(text, company),
+        "title": not title_terms or sum(has_term(text, w) for w in title_terms) * 2 >= len(title_terms),
         "keywords": len(in_letter) >= min(5, len(top)),
         "coherent": not outside,
+        "contract": not wrong_contract(f"{letter.get('subject') or ''} {text}", offer_contract(analysis)),
         "length": 150 <= words <= 450,
         "style": not any("Superlatif" in (c.get("message") or "") for c in letter.get("checks") or []),
     }
@@ -545,6 +628,15 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
                 outside,
             )
         )
+    if not checks["contract"]:
+        failures.append(
+            _failure(
+                "La lettre parle d'alternance pour une offre qui n'en est pas une",
+                True,
+                "Retirer toute mention d'alternance.",
+                "letter",
+            )
+        )
     if not checks["length"]:
         failures.append(
             _failure(
@@ -564,7 +656,7 @@ def t9_letter(cv, analysis, letter) -> dict[str, Any]:
             )
         )
     score = 100 * sum(checks.values()) / len(checks)
-    if not checks["company"] or not checks["coherent"]:
+    if not (checks["company"] and checks["coherent"] and checks["contract"]):
         score = min(score, 60)  # lettre générique ou incohérente avec le CV : échec, quel que soit le reste
     if not checks["style"]:
         score = min(score, 70)  # un recruteur lit la lettre : les superlatifs sont corrigés avant l'envoi

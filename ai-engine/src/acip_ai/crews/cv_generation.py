@@ -22,14 +22,26 @@ from pydantic.alias_generators import to_camel
 
 from ..contracts import LeasedTask
 from ..facts import _level, profile_evidence
+from ..keywords import (
+    SENIORITY,
+    clean_term,
+    cv_plain,
+    expected_keywords,
+    is_claimable_skill,
+    is_phrase,
+    is_student,
+    offer_contract,
+    without_alternance,
+    without_seniority,
+)
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold, _unique, clean_offer_title, without_long_dashes
+from ..text import _fold, _unique, clean_offer_title, has_term, without_long_dashes
 from . import cover_letter
 from .job_intelligence import GENERIC_TERMS, _sum
 from .ollama_llm import OllamaCrewLLM
 
 TASK_TYPE = "cv.generate"
-PROMPT_VERSION = "cv-generate.v4"
+PROMPT_VERSION = "cv-generate.v5"
 PLAN_ROLE = "strategie_expert"
 WRITE_ROLE = "redaction_cv"
 
@@ -115,7 +127,12 @@ Règles :
 - Pour chaque expérience retenue (par son id) : un intitulé adapté et 3 à 5 réalisations commençant par un verbe
   d'action, avec les mots-clés exacts de l'offre quand ils décrivent ce que le candidat a fait.
 - Une accroche de 3 à 4 lignes ciblée sur le poste.
-- Des groupes de compétences (ex. Systèmes, Réseaux, Développement, Outils), mots-clés de l'offre en premier.
+- Des groupes de compétences (ex. Systèmes, Réseaux, Développement, Outils), mots-clés de l'offre en premier : des
+  noms courts (« Docker », « Supervision »), jamais une phrase, chaque compétence une seule fois.
+- N'emploie jamais comme compétence un sigle interne, une direction, un site, un programme ou le secteur de l'entreprise.
+- Une langue ou une qualité n'est pas une réalisation : ne la mets pas dans une expérience.
+- {contract}
+- {status}
 - Français professionnel, sobre, sans superlatifs.
 - N'utilise jamais le tiret long (—) ni le demi-cadratin (–) : préfère une virgule ou les deux-points."""
 
@@ -168,7 +185,9 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
         output_pydantic=TargetPlan,
     )
     write_task = Task(
-        description=WRITE_DESCRIPTION.replace("{offer}", offer_text).replace("{profile}", profile_text),
+        description=_with_rules(WRITE_DESCRIPTION, profile, analysis)
+        .replace("{offer}", offer_text)
+        .replace("{profile}", profile_text),
         expected_output="Le contenu du CV au format JSON demandé.",
         agent=writer,
         output_pydantic=CvText,
@@ -185,7 +204,11 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
     cv = assemble(profile, analysis, plan, text)
     # Crew 4 : la lettre est écrite à partir du CV assemblé, pour rester cohérente avec lui.
     letter_text, letter_calls, _ = cover_letter.write(
-        ctx, offer_text, cv, title=clean_offer_title(analysis.get("title") or "")
+        ctx,
+        offer_text,
+        cv,
+        title=clean_offer_title(analysis.get("title") or ""),
+        contract=offer_contract(analysis),
     )
     cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, letter_text)
     calls = lab_calls + plan_llm.calls + write_llm.calls + letter_calls
@@ -201,6 +224,30 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
     )
 
 
+def _with_rules(prompt: str, profile: dict[str, Any], analysis: dict[str, Any]) -> str:
+    status = (
+        "Le candidat est étudiant, formation en cours : ne le dis jamais « confirmé », « senior » ou « expérimenté », "
+        "et n'écris aucun nombre d'années d'expérience."
+        if is_student(profile.get("education"), _today())
+        else "N'écris aucun nombre d'années d'expérience."
+    )
+    return prompt.replace("{contract}", cover_letter.contract_rule(offer_contract(analysis))).replace(
+        "{status}", status
+    )
+
+
+def _today() -> str:
+    return datetime.now(UTC).strftime("%Y-%m")
+
+
+_PLACEHOLDER = re.compile(r"\bnon\s+(?:spécifié|précisé|renseigné|détaillé|mentionné|indiqué)", re.IGNORECASE)
+
+
+def real_missions(missions: list[str] | None) -> list[str]:
+    """« Missions non spécifiées dans le document » n'est pas une mission."""
+    return [m for m in missions or [] if not _PLACEHOLDER.search(m)]
+
+
 def assemble(
     profile: dict[str, Any], analysis: dict[str, Any], plan: TargetPlan, text: CvText
 ) -> dict[str, Any]:
@@ -208,7 +255,11 @@ def assemble(
     text = CvText.model_validate(_strip_dashes(text.model_dump(mode="json", by_alias=True)))
     identity = profile.get("identity") or {}
     prefs = profile.get("preferences") or {}
-    corpus = " ".join(_fold(e["text"]) for e in profile_evidence(profile))
+    corpus = "\n".join(e["text"] for e in profile_evidence(profile))
+    contract = offer_contract(analysis)
+    student = is_student(profile.get("education"), _today())
+    languages = {_fold(lang.get("name") or "") for lang in profile.get("languages") or []}
+    employer = {_fold(t) for t in analysis.get("employerTerms") or []}
     experiences_by_id = {e.get("id"): e for e in profile.get("experiences") or []}
     projects_by_id = {p.get("id"): p for p in profile.get("projects") or []}
     written_exp = {e.id: e for e in text.experiences if e.id in experiences_by_id}
@@ -224,7 +275,7 @@ def assemble(
     for exp_id in order:
         source = experiences_by_id[exp_id]
         written = written_exp.get(exp_id)
-        bullets = _clean_bullets(written.bullets if written else source.get("missions") or [], 5)
+        bullets = _clean_bullets(written.bullets if written else real_missions(source.get("missions")), 5)
         experiences.append(
             {
                 "id": exp_id,
@@ -255,19 +306,28 @@ def assemble(
 
     added: list[dict[str, Any]] = []
     skill_groups = []
+    listed: set[str] = set()
     for group in text.skill_groups:
-        # Un diplôme ou un type de contrat n'est pas une compétence (« Bac +2 », « Alternance ») : écarté.
-        items = [i for i in _unique(group.items) if _level(i) is None and _fold(i) not in GENERIC_TERMS][:12]
+        # Ni un diplôme, ni un contrat, ni une langue, ni une phrase, ni le vocabulaire de l'employeur n'est une
+        # compétence ; une compétence déjà citée dans un groupe précédent n'est pas répétée.
+        items = [
+            i
+            for i in _unique([clean_term(i) for i in group.items])
+            if _level(i) is None
+            and not is_phrase(i)
+            and _fold(i) not in GENERIC_TERMS | languages | employer | listed
+        ][:12]
+        listed |= {_fold(i) for i in items}
         for item in items:
-            if _fold(item) not in corpus:
+            if not has_term(corpus, item):
                 added.append({"kind": "COMPETENCE", "text": item, "where": f"Compétences — {group.category}"})
         if items:
             skill_groups.append({"category": group.category.strip(), "items": items})
 
-    keywords = [k["term"] for k in analysis.get("keywords") or []]
+    keywords = [k["term"] for k in expected_keywords(analysis)]
     for exp in experiences:
         for bullet in exp["bullets"]:
-            new_terms = [k for k in keywords if _fold(k) in _fold(bullet) and _fold(k) not in corpus]
+            new_terms = [k for k in keywords if has_term(bullet, k) and not has_term(corpus, k)]
             if new_terms:
                 added.append(
                     {
@@ -293,12 +353,14 @@ def assemble(
                 "portfolio",
             )
         },
-        "title": aligned_title(text.title.strip() or plan.headline, analysis.get("title")),
+        "title": aligned_title(text.title.strip() or plan.headline, analysis.get("title"), contract),
         "summary": text.summary.strip(),
+        "contractType": contract,
+        # Rythme et durée ne concernent que l'alternance ; la disponibilité vaut pour tous les contrats.
         "alternance": {
-            "rhythm": prefs.get("rhythm"),
+            "rhythm": prefs.get("rhythm") if contract == "ALTERNANCE" else None,
             "startDate": prefs.get("startDate"),
-            "durationMonths": prefs.get("durationMonths"),
+            "durationMonths": prefs.get("durationMonths") if contract == "ALTERNANCE" else None,
         },
         "experiences": experiences,
         "projects": projects,
@@ -331,21 +393,23 @@ def assemble(
         "languages": [{k: lang.get(k) for k in ("name", "level")} for lang in profile.get("languages") or []],
         "added": added,
     }
+    if student:
+        cv["title"], cv["summary"] = without_seniority(cv["title"]), without_seniority(cv["summary"])
     cv["checks"] = fact_checks(cv, profile, analysis.get("company"))
-    full_text = _fold(
-        json.dumps(
-            {k: cv[k] for k in ("title", "summary", "experiences", "projects", "skills")}, ensure_ascii=False
-        )
-    )
+    full_text = cv_plain(cv)
     cv["keywords"] = {
-        "covered": [k for k in keywords if _fold(k) in full_text],
-        "missing": [k for k in keywords if _fold(k) not in full_text],
+        "covered": [k for k in keywords if has_term(full_text, k)],
+        "missing": [k for k in keywords if not has_term(full_text, k)],
     }
     return cv
 
 
-def aligned_title(title: str, offer_title: str | None) -> str:
-    """Les ATS comparent le titre du CV à l'intitulé du poste : sans mot commun, on reprend l'intitulé de l'offre."""
+def aligned_title(title: str, offer_title: str | None, contract: str | None = None) -> str:
+    """Les ATS comparent le titre du CV à l'intitulé du poste : sans mot commun, on reprend l'intitulé de l'offre.
+
+    « en alternance » n'est écrit que si l'offre en est une."""
+    if contract not in (None, "ALTERNANCE"):
+        title = without_alternance(title)
     if not offer_title:
         return title
     clean = clean_offer_title(offer_title)
@@ -355,7 +419,7 @@ def aligned_title(title: str, offer_title: str | None) -> str:
     have = sum(1 for w in words if _fold(w) in _fold(title))
     if have * 2 > len(words):  # plus de la moitié des mots de l'intitulé, tous pour un intitulé de deux mots
         return title
-    if "alternance" not in clean.lower():
+    if contract == "ALTERNANCE" and "alternance" not in clean.lower():
         clean += " en alternance"
     return clean[:1].upper() + clean[1:]
 
@@ -375,6 +439,7 @@ def fact_checks(
 ) -> list[dict[str, str]]:
     """Contrôles déterministes des textes écrits par les agents contre les faits verrouillés du profil."""
     checks: list[dict[str, str]] = []
+    student = is_student(profile.get("education"), _today())
     if target_company and _fold(target_company) not in _fold(cv["summary"]):
         checks.append(
             {
@@ -412,6 +477,15 @@ def fact_checks(
                     "level": "BLOQUANT",
                     "where": where,
                     "message": f"Niveau de diplôme Bac+{level} absent de ton profil : « {text[:120]} »",
+                }
+            )
+        senior = SENIORITY.search(text) if student else None
+        if senior:
+            checks.append(
+                {
+                    "level": "ATTENTION",
+                    "where": where,
+                    "message": f"Ancienneté à vérifier (« {senior.group(0)} ») : ta formation est en cours.",
                 }
             )
         superlative = _SUPERLATIVE.search(text)
@@ -459,11 +533,20 @@ def _strip_dashes(value: Any) -> Any:
 
 def _clean_bullets(bullets: list[str], limit: int) -> list[str]:
     cleaned = [re.sub(r"^[\s•\-–*]+", "", b).strip() for b in bullets if b and b.strip()]
-    return [b if len(b) <= 240 else b[:237].rsplit(" ", 1)[0] + "…" for b in _unique(cleaned)][:limit]
+    kept = [b for b in cleaned if not _NOT_AN_ACHIEVEMENT.match(b)]
+    return [b if len(b) <= 240 else b[:237].rsplit(" ", 1)[0] + "…" for b in _unique(kept or cleaned)][:limit]
+
+
+# « Expression en anglais à l'écrit comme à l'oral » : une langue ou une qualité recopiée de l'offre.
+_NOT_AN_ACHIEVEMENT = re.compile(
+    r"^(?:expression\s+(?:en|orale|écrite)|capacité\s+à|aptitude\s+à|(?:bonne\s+)?(?:maîtrise|pratique|connaissance)\s+"
+    r"(?:de\s+|du\s+)?(?:l['’]\s*)?(?:anglais|français|espagnol|allemand))",
+    re.IGNORECASE,
+)
 
 
 def _offer_brief(analysis: dict[str, Any]) -> str:
-    keywords = [k["term"] for k in (analysis.get("keywords") or [])[:30]]
+    keywords = [k["term"] for k in expected_keywords(analysis)[:30]]
     return json.dumps(
         {
             "intitulé": analysis.get("title"),
@@ -487,8 +570,8 @@ def _profile_brief(profile: dict[str, Any]) -> str:
             ],
             "experiences": [
                 {
-                    k: e.get(k)
-                    for k in ("id", "title", "contractType", "missions", "achievements", "technologies")
+                    **{k: e.get(k) for k in ("id", "title", "contractType", "achievements", "technologies")},
+                    "missions": real_missions(e.get("missions")),
                 }
                 for e in profile.get("experiences") or []
             ],
@@ -518,7 +601,7 @@ def _match_brief(match: dict[str, Any]) -> str:
 # --- Crew 6 « Continuous Optimization » : réécriture ciblée après les tests ATS (tâche cv.optimize) ---
 
 OPTIMIZE_TASK_TYPE = "cv.optimize"
-OPTIMIZE_PROMPT_VERSION = "cv-optimize.v4"
+OPTIMIZE_PROMPT_VERSION = "cv-optimize.v5"
 
 OPTIMIZE_DESCRIPTION = """Améliore ce CV pour qu'il réussisse les tests ATS qui ont échoué.
 
@@ -547,6 +630,10 @@ Règles :
   avec leur vocabulaire.
 - Le candidat est polyvalent : tu peux ajouter une compétence ou une mission demandée par l'offre (elle lui sera
   soumise pour confirmation), mais jamais une entreprise, une date, une école, un diplôme ou une certification.
+- Compétences : des noms courts, jamais une phrase de l'offre ni un sigle propre à l'entreprise. Un mot-clé qui ne
+  décrit rien de plausible dans ce parcours reste absent : mieux vaut un test manqué qu'un CV invraisemblable.
+- {contract}
+- {status}
 - Si le CV est trop long : 3 réalisations au plus par expérience, phrases courtes, accroche de 3 lignes.
 - Dans l'accroche, cite l'entreprise qui recrute. Pas de superlatifs, jamais de tiret long (—) ni de demi-cadratin (–)."""
 
@@ -585,7 +672,8 @@ def run_optimize(task: LeasedTask, ctx: TaskContext) -> Outcome:
     }
     failures = [{k: f.get(k) for k in ("reason", "hint", "terms")} for f in cv_failures]
     task_ = Task(
-        description=OPTIMIZE_DESCRIPTION.replace("{offer}", _offer_brief(analysis))
+        description=_with_rules(OPTIMIZE_DESCRIPTION, profile, analysis)
+        .replace("{offer}", _offer_brief(analysis))
         .replace("{profile}", _profile_brief(profile))
         .replace("{cv}", json.dumps(current, ensure_ascii=False))
         .replace("{failures}", json.dumps(failures, ensure_ascii=False)),
@@ -634,6 +722,7 @@ def _rewrite_letter(
         cv,
         cover_letter.letter_fixes(report),
         title=clean_offer_title(analysis.get("title") or ""),
+        contract=offer_contract(analysis),
     )
     cv["letter"] = cover_letter.assemble_letter(profile, analysis, cv, text)
     if cv.get("lab"):
@@ -682,14 +771,16 @@ def bullet_needs(
     if not cv.get("experiences"):
         return []
     sections = {f.get("section") for f in report.get("correctable") or []}
-    bullets = _fold(" ".join(b for e in cv["experiences"] for b in e["bullets"]))
+    bullets = "\n".join(b for e in cv["experiences"] for b in e["bullets"])
     needs: list[dict[str, Any]] = []
     if "skills" in sections:
-        keywords = analysis.get("keywords") or []
+        keywords = expected_keywords(analysis)
         for r in analysis.get("requirements") or []:
             if r.get("category") != "TECHNIQUE":
                 continue
-            terms = [g[0] for g in requirement_groups(r, keywords) if not any(_fold(t) in bullets for t in g)]
+            terms = [
+                g[0] for g in requirement_groups(r, keywords) if not any(has_term(bullets, t) for t in g)
+            ]
             if terms:
                 needs.append({"id": f"b{len(needs) + 1}", "type": "termes", "terms": terms})
     for f in report.get("correctable") or []:
@@ -704,8 +795,8 @@ def complete_bullets(
 ) -> list[Any]:
     """Un appel ciblé (court, donc fiable même pour un petit modèle) qui ajoute une réalisation par besoin.
 
-    Chaque réalisation ajoutée est signalée « ajoutée au CV ». Si le modèle oublie des termes, une phrase factuelle
-    les reprend, pour que le CV reste aligné sur l'offre ; elle est signalée de la même façon.
+    Chaque réalisation ajoutée est signalée « ajoutée au CV ». Si le modèle oublie des termes, ils restent absents : une
+    phrase toute faite (« Mise en pratique de X, Y et Z ») ferait réussir le test sans rien dire au recruteur.
     """
     llm = OllamaCrewLLM.for_route(ctx, route, num_ctx=8_192, num_predict=1024)
     agent = Agent(
@@ -748,20 +839,10 @@ def complete_bullets(
         bullet = _clean_bullets([without_long_dashes(fix.bullet)], 1)
         if not need or not bullet or need["id"] in done:
             continue
-        if need["type"] == "termes" and not all(_fold(t) in _fold(bullet[0]) for t in need["terms"]):
+        if need["type"] == "termes" and not all(has_term(bullet[0], t) for t in need["terms"]):
             continue
         _insert_bullet(cv, target, bullet[0], need)
         done.add(need["id"])
-    for need in needs:
-        if need["id"] not in done and need["type"] == "termes":
-            text = (
-                "Mise en pratique de "
-                + ", ".join(need["terms"][:-1])
-                + (" et " if len(need["terms"]) > 1 else "")
-                + need["terms"][-1]
-                + " dans les missions confiées."
-            )
-            _insert_bullet(cv, cv["experiences"][0], text, need)
     return llm.calls
 
 
@@ -829,19 +910,16 @@ _SOFT_WORDS = {
 
 def ensure_keywords(cv: dict[str, Any], report: dict[str, Any], analysis: dict[str, Any]) -> None:
     """Mots-clés de l'offre encore absents (échec T2) : un intitulé de poste devient le titre du CV, une qualité va
-    dans « Savoir-être », le reste dans « Compétences techniques ». Chaque ajout est signalé, à confirmer."""
+    dans « Savoir-être », une technologie citée par une exigence technique dans « Compétences techniques ». Le reste
+    (vocabulaire de l'employeur, morceaux de phrase) n'est pas ajouté. Chaque ajout est signalé, à confirmer."""
+    contract = offer_contract(analysis)
     wanted = [
         t
         for f in report.get("correctable") or []
         if "Mots-clés" in (f.get("reason") or "")
         for t in f.get("terms") or []
     ]
-    text = _fold(
-        json.dumps(
-            {k: cv.get(k) for k in ("title", "summary", "experiences", "projects", "skills")},
-            ensure_ascii=False,
-        )
-    )
+    text = cv_plain(cv)
     soft = " ".join(
         _fold(r.get("text") or "")
         for r in analysis.get("requirements") or []
@@ -849,16 +927,18 @@ def ensure_keywords(cv: dict[str, Any], report: dict[str, Any], analysis: dict[s
     )
     known = {a["text"] for a in cv["added"]}
     for term in _unique(wanted):
-        if _fold(term) in text or _level(term) is not None or _fold(term) in GENERIC_TERMS:
+        if has_term(text, term) or _level(term) is not None or _fold(term) in GENERIC_TERMS:
             continue
         if any(w in _fold(term) for w in (_fold(x) for x in _JOB_WORDS)) and len(term.split()) >= 2:
-            cv["title"] = (
-                term[:1].upper() + term[1:] + ("" if "alternance" in _fold(term) else " en alternance")
-            )
+            suffix = " en alternance" if contract == "ALTERNANCE" and "alternance" not in _fold(term) else ""
+            cv["title"] = term[:1].upper() + term[1:] + suffix
             continue
-        category = (
-            "Savoir-être" if _fold(term) in soft or _fold(term) in _SOFT_WORDS else "Compétences techniques"
-        )
+        if (_fold(term) in soft or _fold(term) in _SOFT_WORDS) and not is_phrase(term):
+            category = "Savoir-être"
+        elif is_claimable_skill(term, analysis):
+            category = "Compétences techniques"
+        else:
+            continue
         group = next((g for g in cv["skills"] if _fold(g["category"]) == _fold(category)), None)
         if group is None:
             group = {"category": category, "items": []}
@@ -877,7 +957,9 @@ def ensure_skills(cv: dict[str, Any], report: dict[str, Any]) -> None:
         for t in f.get("terms") or []
     ]
     present = {_fold(i) for g in cv["skills"] for i in g["items"]}
-    missing = [t for t in _unique(wanted) if _fold(t) not in present and _level(t) is None]
+    missing = [
+        t for t in _unique(wanted) if _fold(t) not in present and _level(t) is None and not is_phrase(t)
+    ]
     if not missing:
         return
     group = next((g for g in cv["skills"] if _fold(g["category"]) == _fold("Compétences techniques")), None)

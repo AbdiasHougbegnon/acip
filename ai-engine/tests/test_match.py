@@ -158,4 +158,4 @@ def test_pipeline_embeds_requirements_and_profile_in_one_call(mock, settings, ba
     assert embed.call_count == 1
     sent = body(complete)
     assert sent["result"]["scores"]["fit"] is not None
-    assert sent["run"]["promptVersion"] == "match.v1"
+    assert sent["run"]["promptVersion"] == "match.v2"

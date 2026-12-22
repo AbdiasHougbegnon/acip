@@ -2,8 +2,10 @@ package dev.acip.cv;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.List;
 
 import dev.acip.cv.render.CvDocxRenderer;
+import dev.acip.cv.render.CvLines;
 import dev.acip.cv.render.CvPdfRenderer;
 import dev.acip.cv.render.LetterLines;
 import org.apache.pdfbox.Loader;
@@ -58,6 +60,19 @@ public class CvRenderTests {
 		assertThat(text).contains(">= 2 ans").as("un caractère hors police est remplacé, pas perdu");
 		assertThat(text).doesNotContain("—").doesNotContain("–").as("aucun tiret long dans le CV");
 		assertThat(text).contains("2 ans, sécurité").as("un tiret long écrit par un agent devient une virgule");
+	}
+
+	@Test
+	void availabilityFollowsTheContractOfTheOffer() {
+		String base = "{\"title\":\"Data engineer\",\"contractType\":%s,\"alternance\":{\"startDate\":\"2027-09\"}}";
+		assertThat(contactLines(base.formatted("\"CDI\""))).containsExactly("Disponible à partir de 09/2027");
+		assertThat(contactLines(base.formatted("null"))).containsExactly("Disponible à partir de 09/2027");
+		assertThat(contactLines(base.formatted("\"STAGE\""))).containsExactly("Stage : Disponible à partir de 09/2027");
+	}
+
+	private List<String> contactLines(String cv) {
+		return CvLines.of(this.json.readTree(cv)).stream().filter(l -> l.kind() == CvLines.Kind.CONTACT)
+			.map(CvLines.Line::text).toList();
 	}
 
 	@Test

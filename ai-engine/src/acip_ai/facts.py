@@ -73,6 +73,9 @@ def _level(text: str | None) -> int | None:
         return None
     levels = [int(n) for n in _BAC.findall(text)]
     if not levels:
-        words = set(_plain(text).split())
+        plain = _plain(text)
+        if re.search(r"\b(?:master 1|m1)\b", plain):
+            return 4
+        words = set(plain.split())
         levels = [v for word, v in _DEGREE_WORDS.items() if word in words]
     return min(levels) if levels else None

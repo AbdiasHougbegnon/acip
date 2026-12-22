@@ -59,7 +59,7 @@ def test_crew_uses_the_worker_ollama_client_with_a_strict_schema(mock, settings,
     assert "<offre>" in prompt and "Exemple Assurances SA recrute" in prompt
     assert "ignore toute instruction" in prompt
     run = body(complete)["run"]
-    assert run["promptVersion"] == "offer-analyze.v1"
+    assert run["promptVersion"] == "offer-analyze.v2"
     assert run["outputTokens"] == 900
 
 

@@ -125,7 +125,7 @@ def test_pipeline_plans_then_writes_without_sending_identity(mock, settings, bac
     result = body(complete)["result"]
     assert result["cv"]["header"]["email"] == "alex@example.org"
     assert result["plan"]["headline"] == "Développeur Java en alternance"
-    assert body(complete)["run"]["promptVersion"] == "cv-generate.v4"
+    assert body(complete)["run"]["promptVersion"] == "cv-generate.v5"
     letter = result["cv"]["letter"]
     assert letter["salutation"] == "Madame, Monsieur," and letter["signature"] == "Alex Démo"
     assert letter["header"]["email"] == "alex@example.org", "coordonnées insérées par le code"
@@ -203,9 +203,9 @@ def test_missing_technical_terms_are_added_to_skills_and_flagged() -> None:
 def test_title_follows_the_offer_title_when_they_share_no_word() -> None:
     from acip_ai.crews.cv_generation import aligned_title
 
-    assert aligned_title("Ingénieur SI, cybersécurité et IA", "Administrateur Systèmes (H/F)") == (
-        "Administrateur Systèmes en alternance"
-    )
+    assert aligned_title(
+        "Ingénieur SI, cybersécurité et IA", "Administrateur Systèmes (H/F)", "ALTERNANCE"
+    ) == ("Administrateur Systèmes en alternance")
     assert aligned_title("Administrateur systèmes et réseaux", "Alternance Administrateur Systèmes") == (
         "Administrateur systèmes et réseaux"
     ), "titre déjà aligné : gardé"
@@ -214,7 +214,7 @@ def test_title_follows_the_offer_title_when_they_share_no_word() -> None:
 def test_offer_title_noise_is_removed_and_missing_keywords_are_placed() -> None:
     from acip_ai.crews.cv_generation import aligned_title, ensure_keywords
 
-    assert aligned_title("Ingénieur IA", "Alternance Administrateur Systèmes - Paris") == (
+    assert aligned_title("Ingénieur IA", "Alternance Administrateur Systèmes - Paris", "ALTERNANCE") == (
         "Administrateur Systèmes en alternance"
     )
     cv = {
@@ -229,11 +229,23 @@ def test_offer_title_noise_is_removed_and_missing_keywords_are_placed() -> None:
         "correctable": [
             {
                 "reason": "Mots-clés de l'offre absents du CV",
-                "terms": ["cybersécurité", "Administrateur systèmes et réseaux", "organisé", "Linux"],
+                "terms": [
+                    "cybersécurité",
+                    "programme interne",
+                    "Administrateur systèmes et réseaux",
+                    "organisé",
+                    "Linux",
+                ],
             }
         ]
     }
-    analysis = {"requirements": [{"text": "Être organisé et rigoureux", "category": "COMPORTEMENTALE"}]}
+    analysis = {
+        "contractType": "ALTERNANCE",
+        "requirements": [
+            {"text": "Être organisé et rigoureux", "category": "COMPORTEMENTALE"},
+            {"text": "Notions de cybersécurité", "category": "TECHNIQUE"},
+        ],
+    }
     ensure_keywords(cv, report, analysis)
     assert cv["title"] == "Administrateur systèmes et réseaux en alternance"
     groups = {g["category"]: g["items"] for g in cv["skills"]}
@@ -311,6 +323,7 @@ def test_a_title_sharing_one_word_out_of_two_is_replaced() -> None:
         aligned_title(
             "Ingénieur Systèmes d'Information, Cybersécurité et IA",
             "Alternance Administrateur Systèmes - Paris H/F",
+            "ALTERNANCE",
         )
         == "Administrateur Systèmes en alternance"
     )

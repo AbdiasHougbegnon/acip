@@ -22,15 +22,17 @@ from typing import Any
 
 from ..contracts import LeasedTask
 from ..facts import _level, profile_evidence
+from ..keywords import offer_contract
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold
+from ..text import _fold, has_term
 
 TASK_TYPE = "match.compute"
-PROMPT_VERSION = "match.v1"
+PROMPT_VERSION = "match.v2"
 ROLE = "embeddings"
 
 SEMANTIC_THRESHOLD = 0.50
 LEVEL_VALUE = {"EXACT": 1.0, "PARTIEL": 0.6, "INDIRECT": 0.25, "ABSENT": 0.0}
+WANTED_CONTRACTS = {"STAGE", "ALTERNANCE", "CDD", "CDI"}  # les trois recherches : stage, alternance, emploi
 WEIGHTS = {"requirements": 0.6, "keywords": 0.3, "conditions": 0.1}
 
 
@@ -61,7 +63,7 @@ def compute(
 ) -> dict[str, Any]:
     requirements = analysis.get("requirements") or []
     keywords = analysis.get("keywords") or []
-    corpus = " ".join(_fold(e["text"]) for e in evidence)
+    corpus = "\n".join(e["text"] for e in evidence)
     req_vectors = vectors[: len(requirements)]
     ev_vectors = vectors[len(requirements) :]
     matrix = [
@@ -75,7 +77,7 @@ def compute(
             "term": k["term"],
             "weight": k["weight"],
             "mandatory": k.get("mandatory", False),
-            "found": _fold(k["term"]) in corpus,
+            "found": has_term(corpus, k["term"]),
         }
         for k in keywords
     ]
@@ -130,10 +132,10 @@ def match_requirement(
             row.update(level)
             return row
     folded_req = _fold(req["text"])
-    terms = [k["term"] for k in keywords if len(_fold(k["term"])) >= 2 and _fold(k["term"]) in folded_req]
+    terms = [k["term"] for k in keywords if len(_fold(k["term"])) >= 2 and has_term(req["text"], k["term"])]
     if not terms and len(folded_req) <= 40:
         terms = [req["text"]]
-    found = [t for t in terms if _fold(t) in corpus]
+    found = [t for t in terms if has_term(corpus, t)]
     row["terms"], row["found"] = terms, found
     if terms and found:
         row["level"] = "EXACT" if len(found) == len(terms) else "PARTIEL"
@@ -188,15 +190,15 @@ def degree_match(text: str, profile: dict[str, Any]) -> dict[str, Any] | None:
 def check_conditions(profile: dict[str, Any], analysis: dict[str, Any]) -> list[dict[str, Any]]:
     prefs = profile.get("preferences") or {}
     out = []
-    contract = analysis.get("contractType")
+    contract = offer_contract(analysis)
     if contract:
-        status = "OK" if contract == "ALTERNANCE" else "A_VERIFIER"
+        status = "OK" if contract in WANTED_CONTRACTS else "A_VERIFIER"
         out.append(
             {
                 "key": "contract",
                 "label": "Type de contrat",
                 "offer": contract,
-                "profile": "ALTERNANCE",
+                "profile": "Stage, alternance ou emploi",
                 "status": status,
             }
         )
@@ -215,7 +217,7 @@ def check_conditions(profile: dict[str, Any], analysis: dict[str, Any]) -> list[
                 "status": status,
             }
         )
-    if analysis.get("rhythm") or prefs.get("rhythm"):
+    if contract == "ALTERNANCE" and (analysis.get("rhythm") or prefs.get("rhythm")):
         same = (
             analysis.get("rhythm")
             and prefs.get("rhythm")
@@ -346,9 +348,8 @@ def summary(matrix: list[dict[str, Any]], keywords: list[dict[str, Any]]) -> dic
 def _sources(evidence: list[dict[str, Any]], found: list[str]) -> list[dict[str, Any]]:
     refs, seen = [], set()
     for term in found:
-        key = _fold(term)
         for e in evidence:
-            if key in _fold(e["text"]) and (e["section"], e["id"]) not in seen:
+            if has_term(e["text"], term) and (e["section"], e["id"]) not in seen:
                 seen.add((e["section"], e["id"]))
                 refs.append(_ref(e))
                 break

@@ -27,7 +27,9 @@ public record OfferAnalysis(
 		@Size(max = 40) List<@Size(max = 500) String> missions,
 		@Valid @Size(max = 80) List<Requirement> requirements,
 		@Valid @Size(max = 120) List<Keyword> keywords,
-		@Size(max = 20) List<@Size(max = 300) String> eliminatory) {
+		@Size(max = 20) List<@Size(max = 300) String> eliminatory,
+		/** Vocabulaire propre à l'employeur (directions, sites, programmes) : jamais une compétence du candidat. */
+		@Size(max = 40) List<@Size(max = 200) String> employerTerms) {
 
 	public record Requirement(
 			@NotBlank @Size(max = 500) String text,
