@@ -148,6 +148,11 @@ public final class OfferPages {
 		return (title == null || title.isBlank() ? "" : title + "\n\n") + text;
 	}
 
+	/** La page contient-elle les données d'une annonce (schema.org JobPosting) ? */
+	static boolean hasJobPosting(String html, JsonMapper json) {
+		return jobPostingText(Jsoup.parse(html), json) != null;
+	}
+
 	private static String jobPostingText(Document page, JsonMapper json) {
 		for (Element script : page.select("script[type=application/ld+json]")) {
 			try {

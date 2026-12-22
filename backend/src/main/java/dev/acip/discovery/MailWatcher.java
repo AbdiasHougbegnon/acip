@@ -48,7 +48,7 @@ public class MailWatcher {
 
 	static final UUID SOURCE_ID = UUID.fromString("a1c1b000-0000-4000-8000-000000000002");
 
-	private static final int MAX_LINKS_PER_MAIL = 10;
+	private static final int MAX_LINKS_PER_MAIL = 30;
 
 	private final JdbcClient jdbc;
 
@@ -166,7 +166,14 @@ public class MailWatcher {
 		switch (kind) {
 			case JOB_ALERT -> {
 				List<String> manual = new ArrayList<>();
-				for (String link : MailAlerts.offerLinks(mail).stream().limit(MAX_LINKS_PER_MAIL).toList()) {
+				List<String> links = MailAlerts.offerLinks(mail);
+				if (links.isEmpty() && MailAlerts.announcesOffers(mail)) {
+					this.notifications.notify("MANUAL_OFFER", "Alerte à ouvrir toi-même : " + mail.subject(),
+							"Cet e-mail annonce des offres, mais aucun de ses liens n'a pu être reconnu. Ouvre-le, puis colle"
+									+ " l'adresse ou le texte des offres qui t'intéressent dans l'onglet Offres.",
+							"/offres", "mail-manual-" + messageId);
+				}
+				for (String link : links.stream().limit(MAX_LINKS_PER_MAIL).toList()) {
 					try {
 						if (this.offers.fromUrl(link, false).created()) {
 							created++;

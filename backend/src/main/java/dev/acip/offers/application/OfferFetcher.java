@@ -81,6 +81,12 @@ public class OfferFetcher {
 			}
 			byte[] body = readLimited(response);
 			String type = response.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
+			// LinkedIn, Indeed et Glassdoor renvoient souvent une page de connexion avec le code 200 : sans les données
+			// d'une annonce, ce n'est pas une offre.
+			if (!type.contains("pdf") && OfferPages.isRestrictedHost(uri.getHost())
+					&& !OfferPages.hasJobPosting(new String(body, charset(type)), this.json)) {
+				throw new InvalidOfferException("Le site a affiché une page sans annonce (connexion ?) : copie le texte de l'offre.");
+			}
 			String text = type.contains("pdf") ? this.reader.readText(UploadReader.FileType.PDF, body)
 					: OfferPages.extractText(new String(body, charset(type)), uri.toString(), this.json);
 			return text;

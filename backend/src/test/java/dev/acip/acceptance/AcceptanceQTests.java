@@ -130,6 +130,17 @@ class AcceptanceQTests {
 		assertThat(count("SELECT count(*) FROM job_offer")).isZero();
 	}
 
+	@Test
+	void acceptanceQ_anAlertWhoseLinksAreUnreadableWarnsTheUser() throws Exception {
+		deliver("alerte@emails.hellowork.com", "Votre alerte Data : 18 nouvelles offres",
+				"<a href=\"https://emails.hellowork.com/clic/opaque\">Data Engineer H/F</a>");
+
+		this.mailWatcher.poll();
+
+		assertThat(count("SELECT count(*) FROM job_offer")).isZero();
+		assertThat(count("SELECT count(*) FROM notification WHERE type = 'MANUAL_OFFER'")).isEqualTo(1);
+	}
+
 	private void deliver(String from, String subject, String html) throws Exception {
 		MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
 		message.setFrom(new InternetAddress(from));
