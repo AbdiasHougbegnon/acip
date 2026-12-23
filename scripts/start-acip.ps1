@@ -1,6 +1,6 @@
-<#
+﻿<#
 .SYNOPSIS
-  Démarre ACIP en arrière-plan : base (Docker), backend, worker IA. L'interface se lance à part (npm start).
+  Démarre ACIP en arrière-plan : base (Docker), tunnel vers la VM (si configuré), backend, worker IA. L'interface se lance à part (npm start).
 .DESCRIPTION
   Attend que Docker Desktop soit prêt (il doit être lancé par l'utilisateur ou au démarrage de Windows), puis que
   la base réponde, puis qu'Ollama réponde. Les journaux vont dans data\logs. Les tâches en attente reprennent seules :
@@ -25,7 +25,22 @@ Push-Location $root
 docker compose up -d postgres | Out-Null
 Pop-Location
 Wait-Until { (docker inspect -f '{{.State.Health.Status}}' acip-postgres) -eq 'healthy' } 'Base de données'
-Wait-Until { (Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:11434/api/version).version } 'Ollama'
+
+$vars = @{}
+Get-Content (Join-Path $root '.env') | Where-Object { $_ -match '^\s*([A-Z0-9_]+)\s*=\s*(.*)$' } | ForEach-Object { $vars[$Matches[1]] = $Matches[2].Trim() }
+$ollama = if ($vars['OLLAMA_URL']) { $vars['OLLAMA_URL'].TrimEnd('/') } else { 'http://127.0.0.1:11434' }
+$testOllama = { (Invoke-RestMethod -TimeoutSec 5 "$ollama/api/version").version }
+if ($vars['OLLAMA_SSH_TARGET']) {
+  # Ollama sur une VM : le tunnel est surveillé à part. VPN pas encore connecté ? ACIP démarre quand même, le worker
+  # attend la VM et reprend la file dès que le tunnel s'ouvre.
+  Start-Process -WindowStyle Hidden -FilePath 'powershell.exe' `
+    -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\tunnel-vm.ps1`""
+  try { Wait-Until $testOllama 'Ollama (VM)' 60 }
+  catch { Write-Output 'Ollama (VM) : pas encore joignable. Connecte le VPN ; le tunnel se rouvrira seul (data\logs\tunnel.log).' }
+}
+else {
+  Wait-Until $testOllama 'Ollama'
+}
 
 $backend = Join-Path $root 'backend'
 Start-Process -WindowStyle Hidden -WorkingDirectory $backend -FilePath 'cmd.exe' `

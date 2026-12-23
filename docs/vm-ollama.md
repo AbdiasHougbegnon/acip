@@ -55,6 +55,23 @@ La fenêtre reste ouverte tant que le tunnel sert. Vérifier depuis une autre fe
 Invoke-RestMethod http://127.0.0.1:11434/api/tags   # doit lister les modèles de la VM
 ```
 
+### Tunnel automatique
+
+Avec une clé SSH autorisée sur la VM, ACIP ouvre le tunnel lui-même et le rouvre après une coupure (VPN, veille du
+PC). Dans `.env`, choisir un port libre pour ne pas gêner l'Ollama du PC :
+
+```
+OLLAMA_URL=http://127.0.0.1:21434
+OLLAMA_SSH_TARGET=utilisateur@adresse-de-la-vm
+OLLAMA_SSH_KEY=%USERPROFILE%/.ssh/id_ed25519_acip
+```
+
+`scripts\start-acip.ps1` lance alors `scripts\tunnel-vm.ps1` en arrière-plan ; on peut aussi le lancer seul. Son
+journal est `data\logs\tunnel.log`. Si la VM n'est joignable que par un VPN, c'est à l'utilisateur de le connecter.
+
+Si le tunnel est refusé (« administratively prohibited »), le serveur SSH de la VM contient `AllowTcpForwarding no` :
+c'est à son administrateur de décider de l'autoriser.
+
 ## 5. Dire au worker que le modèle est distant
 
 Dans `.env` à la racine du dépôt, indiquer la mémoire dont Ollama dispose sur la VM (mémoire vidéo s'il y a une
