@@ -76,7 +76,7 @@ public class PrerequisiteService {
 		JsonNode match = this.matches.forOffer(offer).map(OfferMatchService.Match::result).orElse(null);
 		CvVersion cv = this.cvs.list(offerId)
 			.stream()
-			.filter(v -> !v.lab() && v.cv() != null && ("READY".equals(v.status()) || "BLOCKED".equals(v.status())))
+			.filter(v -> !v.lab() && v.cv() != null && "READY".equals(v.status()))
 			.findFirst()
 			.orElse(null);
 		Map<String, Builder> items = new LinkedHashMap<>();

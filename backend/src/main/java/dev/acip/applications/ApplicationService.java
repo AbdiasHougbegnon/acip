@@ -27,8 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
  * Candidatures : du dossier prêt à l'envoi, en passant par l'approbation de l'utilisateur, jusqu'au suivi.
  *
  * <p>Un CV prêt (10 tests passés ou meilleur cycle retenu, aucun contrôle bloquant) ouvre une demande d'approbation
- * avec un délai de 35 minutes, une notification et un rappel avant l'échéance. Une absence de réponse ne vaut jamais
- * autorisation : le délai écoulé, la demande expire. À l'approbation, le CV et la lettre sont figés : c'est cette
+ * et attend l'utilisateur sans limite de temps. Un délai reste possible ({@code acip.approval.window} supérieur à 0) :
+ * rappel avant l'échéance, puis expiration. Une absence de réponse ne vaut jamais autorisation. À l'approbation, le CV et la lettre sont figés : c'est cette
  * version, et elle seule, qui sera envoyée puis réutilisée pour l'entretien. Une offre n'est envoyée qu'une fois.
  */
 @Service
@@ -44,7 +44,7 @@ public class ApplicationService {
 			String submissionChannel, String submissionProof, String outcome, Instant createdAt, Instant updatedAt,
 			String offerTitle, String offerCompany, String offerUrl, String offerLocation, Integer cvVersion,
 			Integer atsPassed, Integer atsApplicable, Integer fit, String priority, String submissionState,
-			JsonNode submissionReport) {
+			JsonNode submissionReport, dev.acip.offers.domain.ContractKind contract) {
 	}
 
 	public record Event(UUID id, String type, JsonNode data, Instant createdAt) {
@@ -191,24 +191,25 @@ public class ApplicationService {
 				  AND v.version = (SELECT max(version) FROM cv_version w WHERE w.offer_id = v.offer_id AND NOT w.lab)
 				  AND NOT EXISTS (SELECT 1 FROM application a WHERE a.cv_version_id = v.id)
 				  AND NOT EXISTS (SELECT 1 FROM application a WHERE a.offer_id = v.offer_id
-				                  AND a.status IN ('PENDING_APPROVAL', 'ON_HOLD', 'APPROVED', 'SUBMITTED', 'REPLIED',
-				                                   'INTERVIEW', 'CLOSED', 'REJECTED'))""")
+				                  AND a.status IN ('APPROVED', 'SUBMITTED', 'REPLIED', 'INTERVIEW', 'CLOSED',
+				                                   'REJECTED'))""")
 			.query()
 			.listOfRows();
 		for (Map<String, Object> row : ready) {
 			UUID id = UUID.randomUUID();
 			UUID offerId = (UUID) row.get("offer_id");
-			Instant deadline = Instant.now().plus(this.window);
+			Instant deadline = this.window.isPositive() ? Instant.now().plus(this.window) : null;
+			replaceOlderRequests(offerId);
 			int created = this.jdbc.sql("""
 					INSERT INTO application (id, offer_id, cv_version_id, status, approval_deadline)
 					VALUES (:id, :offer, :cv, 'PENDING_APPROVAL', :deadline) ON CONFLICT (cv_version_id) DO NOTHING""")
 				.param("id", id)
 				.param("offer", offerId)
 				.param("cv", row.get("id"))
-				.param("deadline", java.sql.Timestamp.from(deadline))
+				.param("deadline", deadline == null ? null : java.sql.Timestamp.from(deadline), java.sql.Types.TIMESTAMP)
 				.update();
 			if (created == 1) {
-				event(id, "APPROVAL_REQUESTED", Map.of("deadline", deadline.toString()));
+				event(id, "APPROVAL_REQUESTED", deadline == null ? Map.of() : Map.of("deadline", deadline.toString()));
 				Application app = get(id);
 				long today = this.jdbc.sql("""
 						SELECT count(*) FROM application_event WHERE type = 'DELEGATED_APPROVAL'
@@ -225,9 +226,24 @@ public class ApplicationService {
 				}
 				this.notifications.notify("APPROVAL_REQUESTED", "Candidature à approuver : " + label(app),
 						"Dossier prêt : " + app.atsPassed() + "/" + app.atsApplicable() + " tests ATS réussis, adéquation "
-								+ (app.fit() == null ? "?" : app.fit()) + ". Tu as " + this.window.toMinutes()
-								+ " minutes pour décider ; sans réponse, rien n'est envoyé.",
+								+ (app.fit() == null ? "?" : app.fit()) + ". " + (deadline == null
+										? "Il t'attend, sans limite de temps ; sans ton accord, rien n'est envoyé."
+										: "Tu as " + this.window.toMinutes()
+												+ " minutes pour décider ; sans réponse, rien n'est envoyé."),
 						"/candidatures/" + id, "approval-" + id);
+			}
+		}
+	}
+
+	/** Une nouvelle version remplace la demande encore ouverte de l'ancienne : un seul dossier à valider par offre. */
+	private void replaceOlderRequests(UUID offerId) {
+		for (UUID old : this.jdbc.sql("""
+				SELECT id FROM application WHERE offer_id = :offer AND status IN ('PENDING_APPROVAL', 'ON_HOLD')""")
+			.param("offer", offerId)
+			.query(UUID.class)
+			.list()) {
+			if (move(old, List.of(Status.PENDING_APPROVAL, Status.ON_HOLD), Status.EXPIRED, null)) {
+				event(old, "REPLACED_BY_NEW_VERSION", Map.of());
 			}
 		}
 	}
@@ -268,6 +284,20 @@ public class ApplicationService {
 		}
 		if (!"READY".equals(cv.status())) {
 			throw new ApplicationException("Ce dossier n'est pas prêt à l'envoi (statut " + cv.status() + ").");
+		}
+		boolean otherDossier = this.jdbc.sql("""
+				SELECT EXISTS (SELECT 1 FROM application b JOIN cv_version w ON w.id = b.cv_version_id
+				    WHERE b.offer_id = :offer AND b.id <> :id
+				      AND (b.status IN ('APPROVED', 'SUBMITTED', 'REPLIED', 'INTERVIEW', 'CLOSED')
+				           OR b.status IN ('PENDING_APPROVAL', 'ON_HOLD') AND w.version > :version))""")
+			.param("offer", app.offerId())
+			.param("id", id)
+			.param("version", cv.version())
+			.query(Boolean.class)
+			.single();
+		if (otherDossier) {
+			throw new ApplicationException(
+					"Un autre dossier existe pour cette offre, plus récent ou déjà validé : une offre n'est envoyée qu'une fois.");
 		}
 		JobOffer offer = this.offers.get(app.offerId());
 		Map<String, Object> frozen = new java.util.LinkedHashMap<>();
@@ -574,7 +604,8 @@ public class ApplicationService {
 			       a.decision_note, a.sent_documents::text AS sent_documents, a.submitted_at, a.submission_channel,
 			       a.submission_proof, a.outcome, a.created_at, a.updated_at,
 			       o.title, o.company, o.url, o.location, v.version, v.ats_passed, v.ats_applicable, m.fit, m.priority,
-			       a.submission_state, a.submission_report::text AS submission_report
+			       a.submission_state, a.submission_report::text AS submission_report,
+			       o.analysis->>'contractType' AS contract_type, o.raw_text
 			FROM application a
 			JOIN job_offer o ON o.id = a.offer_id
 			JOIN cv_version v ON v.id = a.cv_version_id
@@ -591,7 +622,9 @@ public class ApplicationService {
 				rs.getString("company"), rs.getString("url"), rs.getString("location"), (Integer) rs.getObject("version"),
 				(Integer) rs.getObject("ats_passed"), (Integer) rs.getObject("ats_applicable"),
 				(Integer) rs.getObject("fit"), rs.getString("priority"), rs.getString("submission_state"),
-				rs.getString("submission_report") == null ? null : this.json.readTree(rs.getString("submission_report")));
+				rs.getString("submission_report") == null ? null : this.json.readTree(rs.getString("submission_report")),
+				dev.acip.offers.domain.ContractKind.of(rs.getString("contract_type"), rs.getString("title"),
+						rs.getString("raw_text")));
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {

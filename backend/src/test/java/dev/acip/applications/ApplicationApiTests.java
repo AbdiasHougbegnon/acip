@@ -93,10 +93,10 @@ class ApplicationApiTests {
 	@Test
 	void aReadyCvOpensAnApprovalThatExpiresWithoutAnAnswer() {
 		readyCv("READY");
-		readyCv("BLOCKED");
+		readyCv("FAILED");
 		this.applications.tick();
 		List<Map<String, Object>> list = list();
-		assertThat(list).as("un CV bloqué n'est jamais proposé").hasSize(1);
+		assertThat(list).as("une génération en échec n'est jamais proposée").hasSize(1);
 		Map<String, Object> app = list.get(0);
 		assertThat(app.get("status")).isEqualTo("PENDING_APPROVAL");
 		assertThat(app.get("approvalDeadline")).isNotNull();
@@ -115,6 +115,25 @@ class ApplicationApiTests {
 		this.applications.tick();
 		assertThat(list().get(0).get("status")).as("le silence ne vaut pas autorisation").isEqualTo("EXPIRED");
 		assertThat(list().get(0).get("submittedAt")).isNull();
+	}
+
+	@Test
+	void aNewVersionReplacesTheOpenRequestAndTheOldOneCannotBeApproved() {
+		UUID offer = readyCv("READY");
+		this.applications.tick();
+		String old = (String) list().get(0).get("id");
+		assertThat(list().get(0)).containsEntry("contract", "ALTERNANCE");
+		this.jdbc.sql("""
+				INSERT INTO cv_version (id, offer_id, version, status, profile_version, cv, report, ats_passed, ats_applicable)
+				SELECT gen_random_uuid(), offer_id, 2, 'READY', 1, cv, report, 9, 10 FROM cv_version WHERE offer_id = :offer""")
+			.param("offer", offer)
+			.update();
+		this.applications.tick();
+		assertThat(list()).extracting(a -> a.get("cvVersion") + " " + a.get("status"))
+			.containsExactlyInAnyOrder("1 EXPIRED", "2 PENDING_APPROVAL");
+		assertThat(post(old, "approve", Map.of()).getStatusCode().value()).as("un seul envoi par offre").isEqualTo(422);
+		Map<String, Object> dashboard = read(client().get().uri("/api/v1/dashboard").retrieve().body(String.class));
+		assertThat(dashboard).containsEntry("apprenticeshipsToValidate", 1).containsEntry("internshipsToValidate", 0);
 	}
 
 	@Test

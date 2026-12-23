@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import dev.acip.aitasks.application.AiTaskService;
 import dev.acip.aitasks.domain.AiTask;
@@ -35,8 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Cycle 0 : génération (tâche {@code cv.generate}, Crews 2 et 3). Chaque cycle est rendu en PDF et DOCX, puis
  * soumis aux 10 tests ATS ({@code ats.evaluate}). S'il reste des échecs corrigeables, l'optimiseur
  * ({@code cv.optimize}, Crew 6) réécrit les parties visées et un nouveau cycle commence. La boucle s'arrête à
- * 10/10, sans échec corrigeable, sans progrès, ou après {@value #MAX_OPTIMIZATIONS} optimisations ; la version retient
- * le meilleur cycle. Un contrôle des faits BLOQUANT donne le statut BLOCKED : lisible, jamais envoyable.
+ * 10/10, sans échec corrigeable, sans progrès, ou après {@value #MAX_OPTIMIZATIONS} optimisation ; la version retient
+ * le meilleur cycle. Rien ne bloque un CV : le worker retire les phrases fausses et les signale.
  *
  * <p>La boucle avance d'elle-même (tâche planifiée), que l'interface soit ouverte ou non.
  */
@@ -49,7 +50,8 @@ public class CvService {
 
 	public static final String OPTIMIZE_TASK_TYPE = "cv.optimize";
 
-	static final int MAX_OPTIMIZATIONS = 3;
+	/** Une seule : sur les dossiers réels, la première apporte presque tout le gain, les suivantes l'annulent souvent. */
+	static final int MAX_OPTIMIZATIONS = 1;
 
 	private static final Logger log = LoggerFactory.getLogger(CvService.class);
 
@@ -105,7 +107,8 @@ public class CvService {
 		if (!lab && profile.version() == 0) {
 			throw new CvException("Enregistre d'abord ton profil.");
 		}
-		Match match = lab ? null : currentMatch(offer);
+		// La comparaison aide la rédaction sans la conditionner : absente ou périmée, le CV est écrit quand même.
+		Match match = lab ? null : this.matches.forOffer(offer).orElse(null);
 		int version = this.jdbc.sql("SELECT coalesce(max(version), 0) + 1 FROM cv_version WHERE offer_id = :offer")
 			.param("offer", offerId)
 			.query(Integer.class)
@@ -116,7 +119,8 @@ public class CvService {
 						this.json.readValue(offer.analysisJson(), Map.class), "match", Map.of())
 				: Map.of("offerId", offerId.toString(), "profile", this.json.convertValue(profile.data(), Map.class),
 						"analysis", this.json.readValue(offer.analysisJson(), Map.class), "match",
-						this.json.convertValue(match.result(), Map.class));
+						match == null || match.result() == null ? Map.of()
+								: this.json.convertValue(match.result(), Map.class));
 		AiTask task = this.tasks.enqueue(TASK_TYPE, payload, 6, "cv-" + id).task();
 		this.jdbc.sql("""
 				INSERT INTO cv_version (id, offer_id, version, status, task_id, profile_version, lab)
@@ -287,11 +291,13 @@ public class CvService {
 		return false;
 	}
 
-	/** Retient le meilleur cycle : le plus de tests réussis, puis le meilleur score moyen. */
+	/** Retient le meilleur cycle : d'abord sans faute connue, puis le plus de tests réussis, puis le score moyen. */
 	private void finish(CvVersion cv, UUID lastTask) {
+		String hiring = this.offers.get(cv.offerId()).company();
 		Optional<Cycle> best = cycles(cv.id()).stream()
 			.filter(c -> c.report() != null)
-			.max(Comparator.<Cycle>comparingInt(c -> c.report().path("passed").asInt())
+			.max(Comparator.<Cycle>comparingInt(c -> faulty(cycleContent(cv.id(), c.cycle()), hiring) ? 0 : 1)
+				.thenComparingInt(c -> c.report().path("passed").asInt())
 				.thenComparingInt(c -> c.report().path("score").asInt()));
 		if (best.isEmpty()) {
 			this.jdbc.sql("UPDATE cv_version SET status = 'FAILED', error = :error, updated_at = now() WHERE id = :id")
@@ -302,16 +308,11 @@ public class CvService {
 		}
 		JsonNode content = cycleContent(cv.id(), best.get().cycle());
 		JsonNode report = best.get().report();
-		boolean blocked = false;
-		for (JsonNode check : content.path("checks")) {
-			blocked |= "BLOQUANT".equals(check.path("level").asString(""));
-		}
 		int updated = this.jdbc.sql("""
-				UPDATE cv_version SET status = :status, cv = CAST(:cv AS jsonb), report = CAST(:report AS jsonb),
+				UPDATE cv_version SET status = 'READY', cv = CAST(:cv AS jsonb), report = CAST(:report AS jsonb),
 				    best_cycle = :best, ats_passed = :passed, ats_applicable = :applicable, ats_score = :score,
 				    updated_at = now()
 				WHERE id = :id AND status IN ('EVALUATING', 'OPTIMIZING', 'GENERATING')""")
-			.param("status", blocked ? "BLOCKED" : "READY")
 			.param("cv", content.toString())
 			.param("report", report.toString())
 			.param("best", best.get().cycle())
@@ -323,6 +324,29 @@ public class CvService {
 		if (updated == 1 && lastTask != null) {
 			this.tasks.cancelAndScrub(lastTask, null);
 		}
+	}
+
+	/** Une faute qui départage deux cycles sans jamais bloquer : entreprise qui recrute citée dans une expérience passée. */
+	static boolean faulty(JsonNode cv, String hiringCompany) {
+		if (hiringCompany == null || hiringCompany.isBlank()) {
+			return false;
+		}
+		String name = hiringCompany.strip();
+		for (JsonNode experience : cv.path("experiences")) {
+			if (name.equalsIgnoreCase(experience.path("company").asString("").strip())) {
+				return false; // le candidat y a vraiment travaillé
+			}
+		}
+		Pattern cited = Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(name) + "(?![\\p{L}\\p{N}])",
+				Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+		for (JsonNode experience : cv.path("experiences")) {
+			StringBuilder text = new StringBuilder(experience.path("title").asString(""));
+			experience.path("bullets").forEach(bullet -> text.append('\n').append(bullet.asString("")));
+			if (cited.matcher(text).find()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void failed(CvVersion cv, AiTask task) {
@@ -351,14 +375,6 @@ public class CvService {
 			.param("id", cv.id())
 			.param("from", fromTask)
 			.update() == 1;
-	}
-
-	private Match currentMatch(JobOffer offer) {
-		Match match = this.matches.forOffer(offer).orElse(null);
-		if (match == null || !"DONE".equals(match.status()) || match.stale()) {
-			throw new CvException("La comparaison avec ton profil n'est pas terminée : réessaie dans un instant.");
-		}
-		return match;
 	}
 
 	private JsonNode syntheticProfile(UUID id) {

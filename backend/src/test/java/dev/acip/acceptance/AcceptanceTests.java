@@ -169,6 +169,7 @@ class AcceptanceTests {
 	@Test
 	@Order(4)
 	void acceptanceE_F_ExpertAgentStartsAutomaticallyAndProducesCvAndLetter() {
+		this.jdbc.sql("UPDATE auto_rule SET all_companies = true WHERE is_default").update();
 		this.autopilot.tick();
 		this.cvId = this.jdbc.sql("SELECT id::text FROM cv_version WHERE offer_id = :id").param("id", this.offerId)
 			.query(String.class).single();

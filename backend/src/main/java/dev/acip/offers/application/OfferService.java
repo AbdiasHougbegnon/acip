@@ -173,6 +173,10 @@ public class OfferService {
 
 	private Imported saveInTransaction(Source source, String url, String filename, String rawText) {
 		String text = UploadReader.clean(rawText == null ? "" : rawText);
+		if (OfferPages.isRedirectPage(text)) {
+			throw new InvalidOfferException(
+					"Cette adresse mène à une page de redirection, pas à l'offre : ouvre-la et colle l'adresse finale.");
+		}
 		if (text.length() < OfferPages.MIN_TEXT_CHARS) {
 			throw new InvalidOfferException(
 					"Texte trop court pour être une offre (%d caractères) : colle le texte complet de l'annonce."
@@ -224,9 +228,19 @@ public class OfferService {
 		this.store.delete(id);
 	}
 
+	/** Les offres accessibles à un étudiant d'abord, les postes confirmés à la fin : tout est analysé, dans cet ordre. */
+	static int analysisPriority(String text) {
+		String title = text.strip().lines().findFirst().orElse("").toLowerCase(java.util.Locale.ROOT);
+		if (title.matches(".*\\b(stage|stagiaire|alternan\\w+|apprenti\\w*|apprentice\\w*|intern|internship|junior)\\b.*")) {
+			return 5;
+		}
+		return title.matches(".*(\\bsenior|\\bexpert|confirm|exp[ée]riment|\\barchitecte|\\blead\\b|\\bmanager\\b|\\bdirecteur|\\bchef de projet).*")
+				? 3 : 4;
+	}
+
 	private void enqueue(UUID id, String text, long generation) {
 		AiTask task = this.tasks
-			.enqueue(ANALYZE_TASK_TYPE, Map.of("offerId", id.toString(), "text", text), 5,
+			.enqueue(ANALYZE_TASK_TYPE, Map.of("offerId", id.toString(), "text", text), analysisPriority(text),
 					"offer-analyze-" + id + "-" + generation)
 			.task();
 		this.store.attachTask(id, task.id());

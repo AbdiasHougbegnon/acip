@@ -25,7 +25,7 @@ import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Génération d'un CV : préconditions, version, contrôle bloquant, rendu PDF et DOCX. */
+/** Génération d'un CV : préconditions, version, aucun blocage, rendu PDF et DOCX. */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 class CvApiTests {
@@ -107,7 +107,7 @@ class CvApiTests {
 	}
 
 	@Test
-	void aBlockingFactCheckMarksTheVersionBlocked() {
+	void nothingBlocksAFinishedCv() {
 		String offerId = readyOffer();
 		String id = (String) read(client().post().uri("/api/v1/offers/" + offerId + "/cv").retrieve().body(String.class)).get("id");
 		AiTask task = this.tasks.lease("w", List.of("cv.generate")).orElseThrow();
@@ -119,7 +119,7 @@ class CvApiTests {
 		AiTask evaluation = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
 		this.tasks.complete(evaluation.id(), evaluation.leaseToken(), Map.of("report", report(9, 9, List.of())),
 				new RunMetadata("embeddinggemma", null, "ats.v1", null, 100L, null, null));
-		assertThat(read(client().get().uri("/api/v1/cv/" + id).retrieve().body(String.class)).get("status")).isEqualTo("BLOCKED");
+		assertThat(read(client().get().uri("/api/v1/cv/" + id).retrieve().body(String.class)).get("status")).isEqualTo("READY");
 	}
 
 	@Test
@@ -163,6 +163,32 @@ class CvApiTests {
 		ResponseEntity<byte[]> report = client().get().uri("/api/v1/cv/" + id + "/report/pdf").retrieve().toEntity(byte[].class);
 		assertThat(report.getStatusCode().value()).isEqualTo(200);
 		assertThat(report.getHeaders().getContentDisposition().getFilename()).startsWith("Rapport-ATS_Alex_Demo");
+	}
+
+	@Test
+	void aFaultyCycleNeverWinsEvenWithABetterScore() {
+		String offerId = readyOffer();
+		String id = (String) read(client().post().uri("/api/v1/offers/" + offerId + "/cv").retrieve().body(String.class)).get("id");
+		RunMetadata run = new RunMetadata("m", null, "v", null, 100L, null, null);
+		AiTask generation = this.tasks.lease("w", List.of("cv.generate")).orElseThrow();
+		Map<String, Object> clean = this.json.readValue(CvRenderTests.CV, Map.class);
+		Map<String, Object> faulty = new java.util.HashMap<>(clean);
+		faulty.put("experiences", List.of(Map.of("company", "Démo SAS", "title", "Stagiaire", "bullets",
+				List.of("Tests de l'assistant chez Exemple SA"))));
+		this.tasks.complete(generation.id(), generation.leaseToken(), Map.of("cv", faulty, "plan", Map.of()), run);
+		advance(id);
+		List<Map<String, Object>> failures = List.of(Map.of("reason", "x", "correctable", true, "hint", "x", "terms", List.of("y")));
+		AiTask eval0 = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		this.tasks.complete(eval0.id(), eval0.leaseToken(), Map.of("report", report(8, 9, failures)), run);
+		advance(id);
+		AiTask optimize = this.tasks.lease("w", List.of("cv.optimize")).orElseThrow();
+		this.tasks.complete(optimize.id(), optimize.leaseToken(), Map.of("cv", clean), run);
+		advance(id);
+		AiTask eval1 = this.tasks.lease("w", List.of("ats.evaluate")).orElseThrow();
+		this.tasks.complete(eval1.id(), eval1.leaseToken(), Map.of("report", report(7, 9, failures)), run);
+		Map<String, Object> done = advance(id);
+		assertThat(done.get("status")).isEqualTo("READY");
+		assertThat(done.get("bestCycle")).isEqualTo(1);
 	}
 
 	private Map<String, Object> advance(String id) {

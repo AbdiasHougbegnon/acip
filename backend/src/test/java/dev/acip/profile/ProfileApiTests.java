@@ -142,8 +142,8 @@ class ProfileApiTests {
 	}
 
 	@Test
-	void anEmptyExperienceAndLanguagesAsSkillsAreReported() {
-		Map<String, Object> experience = Map.of("company", "Démo SAS", "startDate", "2025-02", "missions",
+	void onlyLockedFactsAreAskedForNotTheTitleMissionsOrSkills() {
+		Map<String, Object> experience = Map.of("company", "Démo SAS", "missions",
 				List.of("Missions non spécifiées dans le document"));
 		Map<String, Object> data = Map.of("experiences", List.of(experience), "skills",
 				List.of(Map.of("name", "Français")), "languages", List.of(Map.of("name", "Français")));
@@ -151,9 +151,8 @@ class ProfileApiTests {
 		String saved = client().put().uri("/api/v1/profile").contentType(MediaType.APPLICATION_JSON)
 			.body(Map.of("data", data, "version", version)).retrieve().body(String.class);
 		assertThat(castList(read(saved).get("checks"))).extracting(c -> (String) c.get("key"))
-			.anyMatch(k -> k.startsWith("experience:") && k.endsWith(":title"))
-			.anyMatch(k -> k.startsWith("experience:") && k.endsWith(":missions"))
-			.contains("skills:none");
+			.anyMatch(k -> k.startsWith("experience:") && k.endsWith(":dates"))
+			.noneMatch(k -> k.endsWith(":title") || k.endsWith(":missions") || k.startsWith("skills"));
 	}
 
 	@Test

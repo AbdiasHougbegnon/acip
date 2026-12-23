@@ -27,6 +27,9 @@ class DiscoveryTests {
 	AutopilotService autopilot;
 
 	@Autowired
+	AutoRules rules;
+
+	@Autowired
 	MailWatcher mail;
 
 	@Autowired
@@ -34,6 +37,7 @@ class DiscoveryTests {
 
 	@BeforeEach
 	void clean() {
+		rule("[\"STAGE\",\"CDI\"]", false, true);
 		this.jdbc.sql("DELETE FROM discovery_run").update();
 		this.jdbc.sql("DELETE FROM notification").update();
 		this.jdbc.sql("DELETE FROM mail_seen").update();
@@ -59,6 +63,40 @@ class DiscoveryTests {
 		assertThat(this.discovery.sources().get(0).lastStatus()).isEqualTo("SKIPPED");
 	}
 
+	private void rule(String contracts, boolean cac40, boolean all) {
+		this.jdbc.sql("UPDATE auto_rule SET contracts = CAST(:c AS jsonb), cac40 = :cac40, all_companies = :all WHERE is_default")
+			.param("c", contracts)
+			.param("cac40", cac40)
+			.param("all", all)
+			.update();
+	}
+
+	@Test
+	void aRuleWithoutCompaniesFollowsTheCac40() {
+		AutoRules.Rule saved = this.rules.save(null, new AutoRules.Rule(null, "Printemps", false, false,
+				java.time.LocalDate.of(2027, 3, 1), null, List.of(dev.acip.offers.domain.ContractKind.STAGE), false, false, List.of()));
+		this.rules.delete(saved.id());
+		assertThat(saved.cac40()).isTrue();
+		assertThat(saved.allCompanies()).isFalse();
+	}
+
+	@Test
+	void autopilotOnlyWritesForTheContractsAndCompaniesOfTheRule() {
+		this.jdbc.sql("INSERT INTO profile (id, data, version) VALUES (1, '{}', 1) ON CONFLICT DO NOTHING").update();
+		UUID elsewhere = offer("HAUTE", 90);
+		UUID followed = offer("BASSE", 10);
+		this.jdbc.sql("UPDATE job_offer SET company = (SELECT name FROM company WHERE cac40 ORDER BY name LIMIT 1) || ' France', title = 'Stage - Analyste' WHERE id = :id")
+			.param("id", followed)
+			.update();
+		assertThat(this.autopilot.next()).as("toutes les entreprises : le stage d'abord").contains(followed);
+		rule("[\"STAGE\",\"CDI\"]", true, false);
+		assertThat(this.autopilot.next()).as("CAC 40 seulement").contains(followed);
+		rule("[\"ALTERNANCE\"]", true, false);
+		assertThat(this.autopilot.next()).as("aucun contrat voulu").isEmpty();
+		rule("[\"CDI\"]", false, true);
+		assertThat(this.autopilot.next()).contains(elsewhere);
+	}
+
 	@Test
 	void autopilotPicksTheBestRelevantOfferWithoutADossier() {
 		this.jdbc.sql("INSERT INTO profile (id, data, version) VALUES (1, '{}', 1) ON CONFLICT DO NOTHING").update();
@@ -72,7 +110,19 @@ class DiscoveryTests {
 			.param("offer", best)
 			.update();
 		assertThat(this.autopilot.next()).contains(good);
-		assertThat(low).isNotNull();
+		this.jdbc.sql("""
+				INSERT INTO cv_version (id, offer_id, version, status, profile_version) VALUES (:id, :offer, 1, 'READY', 1)""")
+			.param("id", UUID.randomUUID())
+			.param("offer", good)
+			.update();
+		assertThat(this.autopilot.next()).as("chaque offre analysée reçoit son CV").contains(low);
+		UUID internship = offer("BASSE", 10);
+		this.jdbc.sql("UPDATE job_offer SET title = 'Stage - Développeur' WHERE id = :id").param("id", internship).update();
+		assertThat(this.autopilot.next()).as("stages et alternances d'abord").contains(internship);
+		this.jdbc.sql("UPDATE job_offer SET analysis = '{\"missions\":[],\"requirements\":[]}' WHERE id = :id")
+			.param("id", internship)
+			.update();
+		assertThat(this.autopilot.next()).as("une page sans annonce est ignorée").contains(low);
 		this.jdbc.sql("UPDATE cv_version SET status = 'GENERATING'").update();
 		assertThat(this.autopilot.next()).as("un dossier à la fois").isEmpty();
 	}

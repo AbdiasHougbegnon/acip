@@ -11,6 +11,7 @@ import dev.acip.offers.application.OfferMatchService;
 import dev.acip.offers.application.OfferMatchService.Match;
 import dev.acip.offers.application.OfferService;
 import dev.acip.offers.application.OfferService.Imported;
+import dev.acip.offers.domain.ContractKind;
 import dev.acip.offers.domain.JobOffer;
 import dev.acip.offers.domain.OfferAnalysis;
 import jakarta.validation.constraints.Size;
@@ -47,7 +48,7 @@ class OfferController {
 
 	record OfferSummary(UUID id, JobOffer.Source source, String url, String title, String company, String location,
 			JobOffer.Status status, String analysisError, Instant createdAt, String matchStatus, Integer fit,
-			String priority) {
+			String priority, ContractKind contract) {
 
 		static OfferSummary of(JobOffer o) {
 			return of(o, null);
@@ -56,7 +57,7 @@ class OfferController {
 		static OfferSummary of(JobOffer o, Match m) {
 			return new OfferSummary(o.id(), o.source(), o.url(), o.title() != null ? o.title() : provisionalTitle(o.rawText()), o.company(), o.location(), o.status(),
 					o.analysisError(), o.createdAt(), m == null ? null : m.status(), m == null ? null : m.fit(),
-					m == null ? null : m.priority());
+					m == null ? null : m.priority(), ContractKind.of(o));
 		}
 	}
 

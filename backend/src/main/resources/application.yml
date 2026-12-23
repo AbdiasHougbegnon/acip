@@ -62,7 +62,8 @@ acip:
     from: ${ACIP_SMTP_USER:}
   app-url: ${ACIP_APP_URL:http://127.0.0.1:5173}
   approval:
-    window: 35m
+    # Temps laissé pour décider. 0 = le dossier attend sans limite ; sans accord, rien n'est jamais envoyé.
+    window: ${ACIP_APPROVAL_WINDOW:0m}
     reminder-before: 10m
   lba:
     # Clé d'API La bonne alternance (compte gratuit sur api.apprentissage.beta.gouv.fr). Vide = source inactive.
@@ -81,7 +82,8 @@ acip:
     interval: 2h
   autopilot:
     enabled: ${ACIP_AUTOPILOT:true}
-    priorities: HAUTE,MOYENNE
+    # Priorités qui reçoivent un dossier d'elles-mêmes. Par défaut toutes : chaque offre analysée a son CV.
+    priorities: ${ACIP_AUTOPILOT_PRIORITIES:HAUTE,MOYENNE,BASSE}
   submission:
     # Après « Valider » : ouverture de l'offre dans Chrome et remplissage du formulaire par le worker.
     auto: ${ACIP_SUBMIT_AUTO:true}

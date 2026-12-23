@@ -17,7 +17,7 @@ class DelegationTests {
 	private static Application app(Integer fit, int passed, String priority, String company) {
 		return new Application(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), Status.PENDING_APPROVAL, null, null,
 				null, null, null, null, null, null, null, Instant.now(), Instant.now(), "Poste", company, "https://x", "Paris",
-				1, passed, 10, fit, priority, null, null);
+				1, passed, 10, fit, priority, null, null, null);
 	}
 
 	@Test
