@@ -43,7 +43,7 @@ CONSENT_BOX = (
 def _form(name: str, body: str, button: str, extra: str = "") -> str:
     return (
         f'<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>{name}</title></head><body>'
-        f'<h1>Alternance Administrateur systèmes</h1>'
+        f"<h1>Alternance Administrateur systèmes</h1>"
         f'<form method="post" action="/submit/{name}" enctype="multipart/form-data">{body}{extra}'
         f'<button type="submit">{button}</button></form></body></html>'
     )
@@ -70,7 +70,7 @@ PAGES = {
     ),
     "smartrecruiters": (
         '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>smartrecruiters</title></head><body>'
-        '<h1>Alternance Systèmes et réseaux</h1>'
+        "<h1>Alternance Systèmes et réseaux</h1>"
         '<button type="button" onclick="document.getElementById(\'f\').hidden=false;this.hidden=true">Postuler</button>'
         '<form id="f" hidden method="post" action="/submit/smartrecruiters" enctype="multipart/form-data">'
         '<label for="a">Prénom *</label><input id="a" name="firstName" required>'

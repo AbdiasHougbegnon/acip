@@ -92,9 +92,17 @@ def test_a_captcha_always_stops_the_automation(page, tmp_path) -> None:
 @pytest.mark.parametrize(
     ("fixture", "expected_fields", "confirmation"),
     [
-        ("apply_greenhouse.html", {"firstName", "lastName", "email", "phone", "CV (PDF)", "lettre (PDF)"}, "received"),
+        (
+            "apply_greenhouse.html",
+            {"firstName", "lastName", "email", "phone", "CV (PDF)", "lettre (PDF)"},
+            "received",
+        ),
         ("apply_lever.html", {"fullName", "email", "phone", "CV (PDF)"}, "Thank you"),
-        ("apply_smartrecruiters.html", {"firstName", "lastName", "email", "phone", "CV (PDF)"}, "bien été reçue"),
+        (
+            "apply_smartrecruiters.html",
+            {"firstName", "lastName", "email", "phone", "CV (PDF)"},
+            "bien été reçue",
+        ),
     ],
 )
 def test_the_main_ats_layouts_are_filled_submitted_and_confirmed(

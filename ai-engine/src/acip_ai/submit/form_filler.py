@@ -28,11 +28,13 @@ APPLY = re.compile(
     r"^\s*(postuler|je postule|candidater|apply|apply now|déposer (ma|une) candidature)\b", re.I
 )
 SUBMIT = re.compile(
-    r"(envoyer|postuler|soumettre|valider (ma|la) candidature|continuer|suivant|submit|apply|send|continue|next)", re.I
+    r"(envoyer|postuler|soumettre|valider (ma|la) candidature|continuer|suivant|submit|apply|send|continue|next)",
+    re.I,
 )
 # Boutons d'un formulaire qui ne font pas avancer la candidature.
 NOT_NEXT = re.compile(
-    r"retour|pr[ée]c[ée]dent|annuler|modifier|supprimer|ajouter|brouillon|\b(avec|with|back|previous|cancel|edit)\b", re.I
+    r"retour|pr[ée]c[ée]dent|annuler|modifier|supprimer|ajouter|brouillon|\b(avec|with|back|previous|cancel|edit)\b",
+    re.I,
 )
 # Sur une étape sans champ (récapitulatif), seul un bouton qui parle explicitement de la candidature est cliqué.
 FINAL = re.compile(
@@ -246,7 +248,9 @@ def _fill_and_submit(
         ):
             return stop
         if not click_submit:
-            return Outcome("NEEDS_USER", "Formulaire rempli ; l'envoi final est réservé à toi (réglage).", filled)
+            return Outcome(
+                "NEEDS_USER", "Formulaire rempli ; l'envoi final est réservé à toi (réglage).", filled
+            )
         button = _next_button(form) if form is not None else _final_button(page)
         if button is None:
             if step == 1:

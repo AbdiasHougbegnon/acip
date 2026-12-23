@@ -20,7 +20,9 @@ PROMPT_VERSION = "offer-fetch.v1"
 PROFILE_DIR = REPO_ROOT / "data" / "chrome-profile"
 WORK_DIR = REPO_ROOT / "data" / "submissions" / "offer-fetch"
 MAX_HTML_CHARS = 3_000_000
-INTERSTITIAL_TITLE = re.compile(r"^\s*(un instant|just a moment|vérification|verify|security check|attention required)", re.I)
+INTERSTITIAL_TITLE = re.compile(
+    r"^\s*(un instant|just a moment|vérification|verify|security check|attention required)", re.I
+)
 
 
 # Pages de connexion des sites concernés (adresse) : l'annonce n'est pas lisible tant que l'utilisateur n'est pas connecté.
@@ -84,7 +86,11 @@ def run(task: LeasedTask, ctx: TaskContext) -> Outcome:
             try:
                 result = fetch_page(page, url, wait_seconds=int(p.get("waitSeconds", 120)))
             except Exception as exc:
-                result = {"status": "FAILED", "reason": f"Erreur dans la page : {str(exc)[:300]}", "finalUrl": page.url}
+                result = {
+                    "status": "FAILED",
+                    "reason": f"Erreur dans la page : {str(exc)[:300]}",
+                    "finalUrl": page.url,
+                }
             if result["status"] != "OK":
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 shot = WORK_DIR / "capture.png"

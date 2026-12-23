@@ -40,7 +40,12 @@ def test_every_step_is_crossed_and_the_application_is_sent_once(page, tmp_path) 
         ("inconnu", "non reconnue"),
     ],
 )
-def test_an_uncertain_step_gives_the_hand_back_and_is_never_declared_sent(page, tmp_path, case, reason) -> None:  # noqa: F811
+def test_an_uncertain_step_gives_the_hand_back_and_is_never_declared_sent(
+    page,  # noqa: F811
+    tmp_path,
+    case,
+    reason,
+) -> None:
     outcome = run(page, tmp_path, case)
 
     assert outcome.status == "NEEDS_USER"
@@ -50,9 +55,17 @@ def test_an_uncertain_step_gives_the_hand_back_and_is_never_declared_sent(page, 
 
 
 def test_confirmation_and_button_wording() -> None:
-    for sent in ("Votre candidature a bien été envoyée", "Candidature envoyée !", "Votre candidature a été transmise"):
+    for sent in (
+        "Votre candidature a bien été envoyée",
+        "Candidature envoyée !",
+        "Votre candidature a été transmise",
+    ):
         assert CONFIRMED.search(sent), sent
-    for other in ("Une fois votre candidature envoyée", "Mes candidatures envoyées", "Envoyez votre candidature"):
+    for other in (
+        "Une fois votre candidature envoyée",
+        "Mes candidatures envoyées",
+        "Envoyez votre candidature",
+    ):
         assert not CONFIRMED.search(other), other
     assert NOT_NEXT.search("Continuer avec Google") and NOT_NEXT.search("Retour")
     assert not NOT_NEXT.search("Continuer ma candidature")
