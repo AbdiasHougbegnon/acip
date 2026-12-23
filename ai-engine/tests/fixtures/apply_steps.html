@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Offre | Site d'annonces</title></head>
+<body>
+<h1>Stage en informatique</h1>
+<p>Une fois votre candidature envoyée, le recruteur vous répond sous 15 jours.</p>
+<main id="etape"></main>
+<form id="alerte"><label for="a">Email</label><input id="a" type="email"><button>Créer mon alerte</button></form>
+<script>
+// Variante choisie par ?cas= : le parcours change après la première étape, comme sur un vrai site d'annonces.
+const cas = new URLSearchParams(location.search).get('cas') || 'complet';
+const etape = document.getElementById('etape');
+window.envois = 0; window.alertes = 0; window.cvPret = false;
+document.getElementById('alerte').onsubmit = e => { e.preventDefault(); window.alertes++; };
+function question() {
+  const requis = cas === 'question' ? `<fieldset><legend>Êtes-vous disponible en mars ?</legend>
+    <label><input type="radio" name="d" required>Oui</label><label><input type="radio" name="d" required>Non</label></fieldset>` : '';
+  etape.innerHTML = `<h2>Étape 2</h2><form id="q"><p>Votre candidature</p>${requis}
+    <label for="msg">Votre message au recruteur</label><textarea id="msg"></textarea>
+    <button type="submit">Retour</button><button type="submit">Suivant</button></form>`;
+  document.getElementById('q').onsubmit = e => { e.preventDefault();
+    if (e.submitter.innerText === 'Retour') { coordonnees(); return; } recap(); };
+}
+function recap() {
+  etape.innerHTML = '<h2>Récapitulatif</h2><button type="button" id="fin">Envoyer ma candidature</button>';
+  document.getElementById('fin').onclick = () => { window.envois++;
+    etape.innerHTML = '<h2>Bravo !</h2><p>Votre candidature est envoyée.</p>'; };
+}
+function coordonnees() {
+  etape.innerHTML = `<h2>Créez votre compte et envoyez votre candidature</h2><form id="f">
+    <label for="p">Prénom</label><input id="p"><label for="n">Nom</label><input id="n">
+    <label for="m">Email</label><input id="m" type="email"><label for="c">CV</label><input id="c" type="file">
+    <span id="charge" aria-busy="true" style="display:none">envoi du fichier</span>
+    <button type="button">Continuer avec Google</button>
+    <button type="button" id="go">Continuer ma candidature</button><p role="alert" id="err"></p></form>`;
+  document.getElementById('c').onchange = () => { const s = document.getElementById('charge'); s.style.display = 'block';
+    setTimeout(() => { s.style.display = 'none'; window.cvPret = true; }, 2500); };
+  document.getElementById('go').onclick = () => {
+    if (!window.cvPret) { document.getElementById('err').innerText = 'CV manquant'; return; }
+    if (cas === 'bloque') { document.getElementById('err').innerText = 'Adresse déjà utilisée'; return; }
+    if (cas === 'email') { etape.innerHTML = '<h2>Presque fini</h2><p>Confirmez votre adresse e-mail. Votre candidature est enregistrée.</p>'; return; }
+    if (cas === 'motdepasse') { etape.innerHTML = '<h2>Votre compte</h2><form><label>Mot de passe<input type="password"></label><button>Continuer</button></form>'; return; }
+    if (cas === 'inconnu') { etape.innerHTML = '<h2>Offres similaires</h2>'; return; }
+    question(); };
+}
+coordonnees();
+</script>
+</body></html>

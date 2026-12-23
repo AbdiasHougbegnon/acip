@@ -50,16 +50,24 @@ class AnalysisDraft(Draft):
     remote: Literal["PRESENTIEL", "HYBRIDE", "TELETRAVAIL"] | None = None
     education_level: str | None = Field(default=None, description="Niveau demandé, ex. Bac+5")
     profile_summary: str | None = Field(default=None, description="Le profil recherché, en deux phrases")
-    missions: list[str] = Field(default_factory=list)
-    requirements: list[Requirement] = Field(default_factory=list)
+    # maxItems borne ce que le modèle écrit (une analyse dure autant que son texte) ; la validation, elle, accepte plus.
+    missions: list[str] = Field(default_factory=list, json_schema_extra={"maxItems": 10})
+    requirements: list[Requirement] = Field(default_factory=list, json_schema_extra={"maxItems": 18})
     keywords: list[str] = Field(
-        default_factory=list, description="Termes qu'un ATS chercherait, tels qu'écrits"
+        default_factory=list,
+        description="Termes qu'un ATS chercherait, tels qu'écrits",
+        json_schema_extra={"maxItems": 25},
     )
     employer_terms: list[str] = Field(
         default_factory=list,
         description="Noms propres à l'employeur : directions, sites, programmes, clients, sigles internes, secteur",
+        json_schema_extra={"maxItems": 10},
     )
-    eliminatory: list[str] = Field(default_factory=list, description="Critères qui écartent une candidature")
+    eliminatory: list[str] = Field(
+        default_factory=list,
+        description="Critères qui écartent une candidature",
+        json_schema_extra={"maxItems": 5},
+    )
 
 
 AGENT_ROLE = "Analyste des offres d'emploi et des systèmes ATS"

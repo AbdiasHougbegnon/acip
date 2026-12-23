@@ -20,9 +20,10 @@ from pydantic.alias_generators import to_camel
 from ..keywords import CONTRACT_LABEL, cv_plain, is_student, offer_contract, without_seniority
 from ..llm import PipelineError, TaskContext
 from ..text import clean_offer_title, has_term, without_long_dashes
+from ..wording import NEUTRAL_RULE, exact_wording
 from .ollama_llm import OllamaCrewLLM
 
-PROMPT_VERSION = "letter-generate.v2"
+PROMPT_VERSION = "letter-generate.v3"
 ROLE = "redaction_cv"
 
 SALUTATION = "Madame, Monsieur,"
@@ -66,7 +67,8 @@ Règles :
 - Ne recopie ni sigle interne ni nom de direction, de site ou de programme de l'entreprise.
 - Conclusion courte : disponibilité et souhait d'échanger.
 - Ne cite aucun autre nom d'entreprise, ni date, école, diplôme ou certification.
-- Français professionnel, naturel, à la première personne, sans superlatifs.
+- Français professionnel, naturel, à la première personne, sans superlatifs. Ne te dis jamais « expert ».
+- {neutral}
 - N'utilise jamais le tiret long (—) ni le demi-cadratin (–)."""
 
 
@@ -110,6 +112,7 @@ def write(
         .replace("{cv}", cv_brief(cv))
         .replace("{fixes}", "\n".join(f"- {f}" for f in fixes or []) or "aucune")
         .replace("{contract}", contract_rule(contract))
+        .replace("{neutral}", NEUTRAL_RULE)
         .replace("{title}", title or cv.get("title") or "le poste"),
         expected_output="Les paragraphes de la lettre au format JSON demandé.",
         agent=writer,
@@ -142,12 +145,16 @@ def assemble_letter(
     profile: dict[str, Any], analysis: dict[str, Any], cv: dict[str, Any], text: LetterText
 ) -> dict[str, Any]:
     """Le code construit la lettre : en-tête et formules depuis le profil et l'offre, paragraphes contrôlés."""
-    from .cv_generation import fact_checks
+    from .cv_generation import exact_master, fact_checks, plain_summary, true_sentences
 
     student = is_student(profile.get("education"), datetime.now(UTC).strftime("%Y-%m"))
     paragraphs = [without_long_dashes(p).strip() for p in text.paragraphs if p and p.strip()][:5]
     if student:
         paragraphs = [without_seniority(p) for p in paragraphs]
+    # Une phrase fausse est retirée et signalée : elle ne bloque jamais le dossier.
+    repaired = [true_sentences(exact_wording(exact_master(p, profile), profile), profile) for p in paragraphs]
+    paragraphs = [text for text, _ in repaired if text] or [plain_summary(profile, analysis)]
+    removed = [m for _, messages in repaired for m in messages]
     identity = profile.get("identity") or {}
     company = analysis.get("company")
     title = clean_offer_title(analysis.get("title") or "") or cv.get("title")
@@ -179,7 +186,7 @@ def assemble_letter(
     ]
     for c in checks:
         c["message"] = c["message"].replace("L'accroche ne cite pas", "La lettre ne cite pas")
-    letter["checks"] = checks
+    letter["checks"] = [{"level": "ATTENTION", "where": "Lettre", "message": m} for m in removed] + checks
     letter["words"] = len(letter["body"].split())
     return letter
 

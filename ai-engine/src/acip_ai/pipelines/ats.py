@@ -24,13 +24,15 @@ from ..keywords import (
     is_phrase,
     is_student,
     offer_contract,
+    offer_sentences,
     wrong_contract,
 )
 from ..llm import Outcome, PipelineError, TaskContext, run_metadata
-from ..text import _fold, _unique, clean_offer_title, has_term
+from ..text import _fold, _unique, clean_offer_title, copied_run, has_term
+from ..wording import joined_parts
 
 TASK_TYPE = "ats.evaluate"
-PROMPT_VERSION = "ats.v2"
+PROMPT_VERSION = "ats.v3"
 ROLE = "embeddings"
 THRESHOLD = 75
 SEMANTIC = 0.50
@@ -348,6 +350,9 @@ def t4_technical(requirements, keywords, cv) -> dict[str, Any]:
     )
 
     def present(term: str) -> bool:
+        parts = joined_parts(term)  # « Word et Excel » : les deux suffisent, cités séparément
+        if parts and all(present(p) for p in parts):
+            return True
         return has_term(skills_text, term) and has_term(bullets_text, term)
 
     shares, missing = [], []
@@ -500,6 +505,10 @@ def credibility(cv: dict[str, Any], analysis: dict[str, Any]) -> list[dict[str, 
     repeated = [i for i in skills if _fold(i) in seen or seen.add(_fold(i))]
     contract = offer_contract(analysis)
     texts = [cv.get("title") or "", cv.get("summary") or ""]
+    prose = [
+        cv.get("summary") or "",
+        *(b for e in cv.get("experiences") or [] for b in e.get("bullets") or []),
+    ]
     student = is_student(cv.get("education"), datetime.now(UTC).strftime("%Y-%m"))
     senior = [m.group(0) for t in texts for m in [SENIORITY.search(t)] if m] if student else []
     found = [
@@ -523,6 +532,11 @@ def credibility(cv: dict[str, Any], analysis: dict[str, Any]) -> list[dict[str, 
             "Le CV parle d'alternance pour une offre qui n'en est pas une",
             "Retirer « alternance » du titre et de l'accroche.",
             [t for t in texts if wrong_contract(t, contract)],
+        ),
+        (
+            "Passages recopiés de l'offre",
+            "Réécrire ces passages avec d'autres mots, en gardant seulement les termes techniques.",
+            [c for t in prose if (c := copied_run(t, offer_sentences(analysis)))],
         ),
         (
             "Ancienneté non crédible pour un étudiant",

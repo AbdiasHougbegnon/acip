@@ -25,3 +25,7 @@ class Settings(BaseSettings):
     # renseignée, le garde-fou ne mesure plus la RAM de ce PC (sans rapport avec la VM) mais cette capacité, moins
     # les modèles déjà chargés sur la VM.
     ollama_remote_memory_gb: float | None = None
+    # Réglages de vitesse d'un Ollama distant : une seule taille de contexte (sinon il recharge le modèle à chaque
+    # étape) et le nombre de processeurs à utiliser (vide = choix d'Ollama).
+    ollama_remote_ctx: int = 16_384
+    ollama_num_thread: int | None = None

@@ -11,10 +11,16 @@ from acip_ai.crews.cover_letter import LetterText, assemble_letter, contract_rul
 from acip_ai.crews.cv_generation import (
     CvText,
     TargetPlan,
+    _refresh_checks,
     aligned_title,
     assemble,
     ensure_keywords,
+    exact_master,
+    false_claim,
+    hiring_company,
+    past_title,
     real_missions,
+    without_company,
 )
 from acip_ai.crews.job_intelligence import AnalysisDraft, finalize
 from acip_ai.facts import _level
@@ -27,9 +33,9 @@ from acip_ai.keywords import (
     without_seniority,
     wrong_contract,
 )
-from acip_ai.pipelines.ats import requirement_groups
+from acip_ai.pipelines.ats import credibility, requirement_groups
 from acip_ai.pipelines.match import check_conditions
-from acip_ai.text import has_term
+from acip_ai.text import copied_run, has_term
 
 SENTENCE = "Connaissance des architectures de modèles et d'au moins un framework d'apprentissage profond"
 OFFER = {
@@ -213,3 +219,199 @@ def test_deep_learning_is_not_an_apprenticeship() -> None:
     assert contract_from_text(late) is None, (
         "les autres recrutements de l'entreprise ne disent rien de ce poste"
     )
+
+
+MISSION = "Développer des mécanismes de surveillance de l'utilisation des ressources et de caractérisation des travaux"
+
+
+def test_a_sentence_copied_from_the_offer_is_found_but_not_a_job_title() -> None:
+    assert copied_run(f"Chez Démo, {MISSION.lower()}.", [MISSION]).startswith("developper des mecanismes")
+    assert copied_run("Développement d'une supervision des ressources avec Grafana", [MISSION]) is None
+    assert copied_run(MISSION, []) is None and copied_run("", [MISSION]) is None
+
+
+def test_missions_missing_from_the_profile_are_all_flagged_and_copies_fail_the_relevance_test() -> None:
+    profile = {
+        **FULL_PROFILE,
+        "experiences": [{"id": "x1", "company": "Démo SAS", "startDate": "2025-02", "missions": []}],
+    }
+    offer = {**ANALYSIS, "missions": [MISSION]}
+    text = CvText.model_validate(
+        {
+            "title": "Développeur",
+            "summary": "Étudiant en informatique.",
+            "experiences": [
+                {
+                    "id": "x1",
+                    "title": "Stagiaire",
+                    "bullets": [MISSION, "Rédaction de guides internes", "Gain de 30 %"],
+                }
+            ],
+        }
+    )
+    cv = assemble(profile, offer, TargetPlan.model_validate({"headline": "", "angle": ""}), text)
+
+    flagged = [a["text"] for a in cv["added"] if a["kind"] == "MISSION"]
+    assert flagged == cv["experiences"][0]["bullets"], "chaque mission écrite par ACIP est à confirmer"
+    messages = " ".join(c["message"] for c in cv["checks"])
+    assert "recopié de l'offre" in messages and "Chiffre absent" in messages
+    assert any("recopiés" in f["reason"] for f in credibility(cv, offer))
+
+
+def test_a_rewrite_is_kept_only_if_it_no_longer_copies(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from acip_ai.crews import cv_generation as gen
+
+    offer = {**ANALYSIS, "missions": [MISSION]}
+    text = CvText.model_validate(
+        {
+            "title": "Développeur",
+            "summary": f"Je veux {MISSION}.",
+            "experiences": [
+                {"id": "x1", "title": "Stagiaire", "bullets": [MISSION, "Rédaction de guides internes"]}
+            ],
+        }
+    )
+    cv = assemble(FULL_PROFILE, offer, TargetPlan.model_validate({"headline": "", "angle": ""}), text)
+    answer = gen.RewrittenTexts.model_validate(
+        {
+            "texts": [
+                {"id": "accroche", "text": f"Encore {MISSION}"},
+                {"id": "e0-0", "text": "Mise en place d'un suivi des serveurs pour repérer les surcharges"},
+                {"id": "e0-1", "text": "Ligne qui n'était pas à réécrire"},
+            ]
+        }
+    )
+    monkeypatch.setattr(gen, "Agent", lambda **_: None)
+    monkeypatch.setattr(gen, "Task", lambda **_: SimpleNamespace(output=SimpleNamespace(pydantic=answer)))
+    monkeypatch.setattr(gen, "Crew", lambda **_: SimpleNamespace(kickoff=lambda: None))
+    monkeypatch.setattr(gen.OllamaCrewLLM, "for_route", lambda *_, **__: SimpleNamespace(calls=["appel"]))
+
+    assert gen.rewrite_copied(None, None, cv, FULL_PROFILE, offer) == ["appel"]
+    assert cv["experiences"][0]["bullets"] == [
+        "Mise en place d'un suivi des serveurs pour repérer les surcharges",
+        "Rédaction de guides internes",
+    ]
+    assert MISSION in cv["summary"], "une réécriture qui recopie encore est refusée"
+    assert any(c["where"] == "Accroche" and "recopié" in c["message"] for c in cv["checks"])
+
+
+def test_the_hiring_company_never_appears_in_a_past_experience() -> None:
+    for text, expected in (
+        ("Tests de l'assistant IA chez Démo Conseil.", "Tests de l'assistant IA."),
+        ("Routines pour répondre à Démo Conseil aux demandes", "Routines pour répondre aux demandes"),
+        (
+            "Contrôles pour Démo Conseil, afin de protéger les données",
+            "Contrôles, afin de protéger les données",
+        ),
+        ("Outils de l'équipe Démo Conseil", "Outils"),
+    ):
+        assert without_company(text, "Démo Conseil") == expected
+    offer = {**ANALYSIS, "company": "Démo Conseil"}
+    text = CvText.model_validate(
+        {
+            "title": "Développeur",
+            "summary": "Je souhaite rejoindre Démo Conseil.",
+            "experiences": [
+                {"id": "x1", "title": "Stagiaire", "bullets": ["Suivi des tests chez Démo Conseil"]}
+            ],
+        }
+    )
+    cv = assemble(FULL_PROFILE, offer, TargetPlan.model_validate({"headline": "", "angle": ""}), text)
+    assert cv["experiences"][0]["bullets"] == ["Suivi des tests"] and "Démo Conseil" in cv["summary"]
+    cv["experiences"][0]["bullets"] = ["Suivi des tests chez Démo Conseil", "Rédaction de guides"]
+    _refresh_checks(cv, FULL_PROFILE, offer)
+    _refresh_checks(cv, FULL_PROFILE, offer)
+    assert cv["experiences"][0]["bullets"] == ["Rédaction de guides"]
+    assert sum("entreprise qui recrute" in c["message"] for c in cv["checks"]) == 1, "signalé une fois"
+    past = {**FULL_PROFILE, "experiences": [{"id": "x1", "company": "Démo Conseil"}]}
+    assert hiring_company(past, offer) is None, "sauf si le candidat y a vraiment travaillé"
+
+
+def test_degrees_and_mission_fragments_are_not_skills_and_titles_are_tidy() -> None:
+    assert clean_term("Bon niveau en programmation Python") == "Python"
+    assert clean_term("Intérêt pour le NLP") == "NLP"
+    assert is_phrase("Choix des outils du MCP")
+    assert _level("Élève ingénieur 3e année ou M2") == 5
+    offer = {
+        "requirements": [
+            {"text": "Élève ingénieur ou M2, mathématiques appliquées", "category": "DIPLOME"},
+            {"text": "Bon niveau en Python", "category": "TECHNIQUE"},
+        ],
+        "keywords": [{"term": t} for t in ("M2", "mathématiques appliquées", "Python")],
+    }
+    assert [k["term"] for k in expected_keywords(offer)] == ["Python"]
+    posting = "Stagiaire ai Engineer - Llm et Systèmes Intelligents H/F"
+    assert (
+        aligned_title("Stagiaire ai Engineer - Llm et Systèmes Intelligents", posting, "STAGE")
+        == "AI Engineer"
+    )
+
+
+def test_a_real_certification_is_recognised_without_its_parenthesis() -> None:
+    profile = {**FULL_PROFILE, "certifications": [{"name": "DémoCert (parcours sécurité)"}]}
+    assert false_claim("Ma certification DémoCert me permet de comprendre ces enjeux.", profile) is None
+    assert false_claim("Je suis certifié AutreCert.", profile) == "certification absente de ton profil"
+
+
+def test_job_title_fragments_and_contract_words_stay_out() -> None:
+    offer = {
+        "title": "Stagiaire ai Engineer - Llm et Systèmes Intelligents H/F",
+        "requirements": [{"text": "Bon niveau en Python", "category": "TECHNIQUE"}],
+        "keywords": [
+            {"term": t} for t in ("Stagiaire ai Engineer", "Systèmes Intelligents", "Llm", "Python")
+        ],
+    }
+    assert [k["term"] for k in expected_keywords(offer)] == ["Llm", "Python"]
+    assert past_title("Stage de fin d'études en Développement logiciel") == "Développement logiciel"
+    assert past_title("Stage en Ingénierie des données") == "Ingénierie des données"
+    assert past_title("Développeur back-end") == "Développeur back-end" and past_title(None) == ""
+
+
+def test_a_remote_ollama_always_gets_the_same_context_size() -> None:
+    import json
+
+    import httpx
+
+    from acip_ai.ollama_client import OllamaClient
+
+    seen: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, text=json.dumps({"message": {"content": "ok"}, "done": True}) + "\n")
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url="http://vm")
+    client = OllamaClient("http://vm", http, fixed_ctx=16_384, num_thread=15, keep_alive="24h")
+    for asked in (8_192, 14_336, 20_480):
+        client.chat("m", [], options={"num_ctx": asked})
+    assert [b["options"]["num_ctx"] for b in seen] == [16_384, 16_384, 24_576]
+    assert seen[0]["options"]["num_thread"] == 15 and seen[0]["keep_alive"] == "24h"
+    OllamaClient("http://pc", http).chat("m", [], options={"num_ctx": 8_192})
+    assert seen[-1]["options"] == {"num_ctx": 8_192} and seen[-1]["keep_alive"] == "10m"
+
+
+def test_each_task_type_belongs_to_exactly_one_lane() -> None:
+    from types import SimpleNamespace
+
+    from acip_ai.pipelines import PIPELINES
+    from acip_ai.worker import Worker
+
+    settings = SimpleNamespace(acip_worker_id="w")
+    lanes = {
+        name: Worker(settings, None, None, PIPELINES, None, lane=name)
+        for name in ("ai", "cv", "offers", "submit")
+    }
+    split = [t for name in ("cv", "offers", "submit") for t in lanes[name].types]
+    assert sorted(split) == sorted(PIPELINES), "ni oubli, ni doublon"
+    assert "offer.analyze" in lanes["offers"].types and "cv.generate" in lanes["cv"].types
+    assert set(lanes["ai"].types) == set(lanes["cv"].types) | set(lanes["offers"].types)
+
+
+def test_a_master_1_is_never_presented_as_a_full_master() -> None:
+    first_year = {"education": [{"degree": "Master", "program": "Master 1 en Sécurité"}]}
+    assert exact_master("titulaire d'un Master Sécurité", first_year) == "titulaire d'un Master 1 Sécurité"
+    assert exact_master("un Master 1 en Sécurité", first_year) == "un Master 1 en Sécurité"
+    full = {"education": [{"degree": "Master", "program": "Master Informatique"}]}
+    assert exact_master("titulaire d'un Master", full) == "titulaire d'un Master"

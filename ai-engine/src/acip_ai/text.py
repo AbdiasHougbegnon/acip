@@ -48,18 +48,38 @@ _TITLE_NOISE = re.compile(
 )
 
 
+_TITLE_GENDER = re.compile(r"(?<=\w)\((?:e|se|ve|ne|le|te|trice|euse|rice)\)", re.IGNORECASE)
+
+
+def plain_title(title: str) -> str:
+    """« Assistant(e) veille » → « Assistant veille » : l'intitulé du poste, sans la forme à double genre."""
+    return _TITLE_GENDER.sub("", title)
+
+
+_CONTRACT_PREFIX = re.compile(
+    r"^\W*(?:alternance|apprentissage|stagiaire|stage)\b\W*(?:pfe\b\W*)?(?:(?:de\s+)?fin\s+d['’]\s*[ée]tudes?\b"
+    r"(?:\s+(?:d['’]\s*)?ing[ée]nieure?)?)?\W*(?:en\s+|de\s+|d['’]\s*)?",
+    re.IGNORECASE,
+)
+
+
 def clean_offer_title(offer_title: str) -> str:
-    """Intitulé d'offre sans le bruit des annonces : « Alternance … - Paris H/F » → « Administrateur Systèmes »."""
-    clean = re.sub(r"\s{2,}", " ", _TITLE_NOISE.sub("", without_long_dashes(offer_title))).strip(" -,:|")
-    clean = re.split(r"\s+[-|,]\s+", clean)[
-        0
-    ]  # « … - Paris », « … | CDI » : lieu ou contrat après un séparateur
-    return re.sub(
-        r"^(?:alternance|apprentissage|stage)\s*(?:[:-]\s*)?(?:en\s+|d[e']\s*)?",
-        "",
-        clean,
-        flags=re.IGNORECASE,
-    ).strip()
+    """Intitulé d'offre sans le bruit des annonces : « Alternance … - Paris H/F » → « Administrateur Systèmes »,
+    « Stage de fin d'étude ingénieur - Traitement de données » → « Traitement de données »."""
+    clean = _TITLE_NOISE.sub("", without_long_dashes(plain_title(offer_title)))
+    clean = re.sub(r"\s{2,}", " ", re.sub(r"\s*\([^)]*\)", "", clean)).strip(" -,:|")
+    clean = _CONTRACT_PREFIX.sub("", clean)
+    # « … - Paris », « … | CDI » : lieu ou contrat après un séparateur.
+    clean = re.split(r"\s+[-|,]\s+", clean)[0].strip()
+    return tidy_title(clean[:1].upper() + clean[1:])
+
+
+_ACRONYMS = re.compile(r"\b(ai|ia|llm|ml|nlp|sql|api|bi|si|it)\b", re.IGNORECASE)
+
+
+def tidy_title(title: str) -> str:
+    """Sigles en capitales dans un intitulé : « Stagiaire ai Engineer » → « AI Engineer ». Jamais sur une phrase."""
+    return _ACRONYMS.sub(lambda m: m.group(0).upper(), title)
 
 
 def _words(value: str) -> list[str]:
@@ -80,3 +100,25 @@ def has_term(text: str, term: str) -> bool:
     return any(
         "".join(words[i : i + n]) in (key, key + "s") for n in {1, span} for i in range(len(words) - n + 1)
     )
+
+
+def copied_run(text: str, sources: list[str], size: int = 7) -> str | None:
+    """Le plus long passage d'au moins `size` mots de suite repris d'une source, sinon None. Un terme technique ou un
+    intitulé est plus court : le citer n'est pas recopier."""
+    known = {tuple(w[i : i + size]) for w in map(_words, sources) for i in range(len(w) - size + 1)}
+    words, best, start = _words(text), (0, 0), None
+    for i in range(len(words) - size + 2):
+        if i <= len(words) - size and tuple(words[i : i + size]) in known:
+            start = i if start is None else start
+            continue
+        if start is not None and i - 1 + size - start > best[1] - best[0]:
+            best = (start, i - 1 + size)
+        start = None
+    return " ".join(words[best[0] : best[1]]) if best[1] else None
+
+
+def same_statement(a: str, b: str) -> bool:
+    """Deux phrases qui disent la même chose, à quelques mots près."""
+    left, right = ({w for w in _words(x) if len(w) > 3} for x in (a, b))
+    small = min(len(left), len(right))
+    return small >= 4 and len(left & right) / small >= 0.8

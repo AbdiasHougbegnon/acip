@@ -69,7 +69,18 @@ def _ms(value: int | None) -> int | None:
 
 
 class OllamaClient:
-    def __init__(self, base_url: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        client: httpx.Client | None = None,
+        *,
+        fixed_ctx: int | None = None,
+        num_thread: int | None = None,
+        keep_alive: str | None = None,
+    ) -> None:
+        # Ollama recharge le modèle dès que num_ctx change, et perd alors le début de prompt déjà lu. Sur une VM qui a
+        # la mémoire, toutes les étapes demandent donc la même taille.
+        self._fixed_ctx, self._num_thread, self._keep_alive = fixed_ctx, num_thread, keep_alive
         self._http = client or httpx.Client(
             base_url=base_url, timeout=httpx.Timeout(connect=5.0, read=900.0, write=30.0, pool=5.0)
         )
@@ -140,10 +151,16 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": True,
-            "keep_alive": keep_alive,
+            "keep_alive": self._keep_alive or keep_alive,
         }
         if schema is not None:
             body["format"] = schema
+        options = dict(options or {})
+        if self._fixed_ctx:
+            asked = int(options.get("num_ctx") or 0)
+            options["num_ctx"] = self._fixed_ctx if asked <= self._fixed_ctx else max(asked, 24_576)
+        if self._num_thread:
+            options["num_thread"] = self._num_thread
         if options:
             body["options"] = options
         if think is not None:
@@ -192,10 +209,17 @@ class OllamaClient:
 
     def embed(self, model: str, inputs: list[str], keep_alive: str = "10m") -> EmbedResult:
         started = time.perf_counter()
+        body: dict[str, Any] = {
+            "model": model,
+            "input": inputs,
+            "keep_alive": self._keep_alive or keep_alive,
+        }
+        if self._num_thread:
+            # Sans cette limite, l'embedding réclame tous les processeurs pendant qu'une analyse tourne : 115 s au
+            # lieu de 3 (mesuré le 22/12/2026).
+            body["options"] = {"num_thread": self._num_thread}
         try:
-            response = self._http.post(
-                "/api/embed", json={"model": model, "input": inputs, "keep_alive": keep_alive}
-            )
+            response = self._http.post("/api/embed", json=body)
         except httpx.TransportError as exc:
             raise OllamaUnavailable(f"Ollama injoignable : {exc}") from exc
         response.raise_for_status()

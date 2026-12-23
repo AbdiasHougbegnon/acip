@@ -77,11 +77,14 @@ def test_locked_facts_come_from_the_profile_and_additions_are_flagged() -> None:
     assert not any(a["text"] == "Java" for a in cv["added"]), "une compétence du profil n'est pas un ajout"
 
 
-def test_fact_checks_block_invented_diplomas_and_certifications() -> None:
+def test_invented_diplomas_and_certifications_are_removed_never_blocking() -> None:
     cv = assemble(FULL_PROFILE, ANALYSIS, TargetPlan.model_validate(PLAN), CvText.model_validate(TEXT))
     messages = [(c["level"], c["message"]) for c in cv["checks"]]
-    assert any(level == "BLOQUANT" and "Bac+8" in m for level, m in messages)
-    assert any(level == "BLOQUANT" and "Certification" in m for level, m in messages)
+    assert {level for level, _ in messages} == {"ATTENTION"}, "rien ne bloque un CV"
+    assert any("retirée" in m and "Bac+8" in m for _, m in messages)
+    assert any("retirée" in m and "certification" in m for _, m in messages)
+    written = cv["summary"] + " ".join(b for e in cv["experiences"] for b in e["bullets"])
+    assert cv["summary"] and "Bac+8" not in written and "ertifi" not in written
     assert any(level == "ATTENTION" and "2019" in m for level, m in messages)
     assert "Kubernetes" in cv["keywords"]["covered"]
 
@@ -125,7 +128,7 @@ def test_pipeline_plans_then_writes_without_sending_identity(mock, settings, bac
     result = body(complete)["result"]
     assert result["cv"]["header"]["email"] == "alex@example.org"
     assert result["plan"]["headline"] == "Développeur Java en alternance"
-    assert body(complete)["run"]["promptVersion"] == "cv-generate.v5"
+    assert body(complete)["run"]["promptVersion"] == "cv-generate.v7"
     letter = result["cv"]["letter"]
     assert letter["salutation"] == "Madame, Monsieur," and letter["signature"] == "Alex Démo"
     assert letter["header"]["email"] == "alex@example.org", "coordonnées insérées par le code"
@@ -150,7 +153,7 @@ def test_letter_is_built_by_code_and_checked() -> None:
     letter = assemble_letter(FULL_PROFILE, {**ANALYSIS, "company": "Exemple SA"}, cv, text)
     messages = [(c["level"], c["message"]) for c in letter["checks"]]
     assert ("ATTENTION", "La lettre ne cite pas l'entreprise visée (Exemple SA).") in messages
-    assert any(level == "BLOQUANT" and "Bac+8" in m for level, m in messages), "diplôme inventé bloquant"
+    assert any("retirée" in m and "Bac+8" in m for _, m in messages) and "Bac+8" not in letter["body"]
     assert any("parfaitement" in m for _, m in messages)
 
 

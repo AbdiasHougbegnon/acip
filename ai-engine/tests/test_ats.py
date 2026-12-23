@@ -214,7 +214,7 @@ def test_optimizer_rewrites_targets_and_shortens_when_too_long(mock, settings, b
     assert len(new_cv["experiences"][0]["bullets"]) == 3, "trop long : 3 réalisations au plus"
     assert new_cv["experiences"][0]["company"] == "Démo SAS", "faits verrouillés repris du profil"
     assert any(a["text"] == "Kubernetes" for a in new_cv["added"])
-    assert body(complete)["run"]["promptVersion"] == "cv-optimize.v5"
+    assert body(complete)["run"]["promptVersion"] == "cv-optimize.v7"
     assert new_cv["letter"]["paragraphs"], "CV sans lettre : la lettre est écrite après l'optimisation"
 
 

@@ -13,9 +13,9 @@ from .text import _fold, _unique, has_term
 
 # « Bonne maîtrise de l'écosystème Linux » : le terme utile est « écosystème Linux ».
 _QUALIFIER = re.compile(
-    r"^(?:(?:très|bonnes?|solides?|excellentes?|fortes?|parfaites?)\s+)*"
-    r"(?:ma[iî]trise|connaissances?|compétences?|notions?|expertises?|pratique|familiarité)\s+"
-    r"(?:(?:du|de|des|en|avec|sur)\s+|d['’]\s*)(?:(?:les?|la|langages?|outils?)\s+|l['’]\s*)*",
+    r"^(?:(?:très|bon(?:ne)?s?|solides?|excellentes?|fortes?|parfaites?)\s+)*"
+    r"(?:ma[iî]trise|connaissances?|compétences?|notions?|expertises?|pratique|familiarité|niveau|intérêt)\s+"
+    r"(?:(?:du|de|des|en|avec|sur|pour)\s+|d['’]\s*)(?:(?:les?|la|langages?|outils?|programmation)\s+|l['’]\s*)*",
     re.IGNORECASE,
 )
 _LEVEL_SUFFIX = re.compile(
@@ -27,7 +27,8 @@ _VERB_PHRASE = re.compile(
     re.IGNORECASE,
 )
 _NOT_A_SKILL = re.compile(
-    r"^(?:capacité|aptitude|savoir|être|avoir|expérience\s+(?:de|dans|en)|première\s+expérience|formation)\b",
+    r"^(?:capacité|aptitude|savoir|être|avoir|expérience\s+(?:de|dans|en)|première\s+expérience|formation|choix|création|mise\s+en|"
+    r"établissement|ajout)\b",
     re.IGNORECASE,
 )
 MAX_WORDS = 5
@@ -61,14 +62,33 @@ def employer_terms(terms: list[str], analysis: dict[str, Any]) -> list[str]:
     return [t for t in _unique(terms) if not any(has_term(a, t) for a in asked)]
 
 
+def is_title_fragment(term: str, analysis: dict[str, Any]) -> bool:
+    """« Stagiaire AI Engineer », « Systèmes Intelligents » : un morceau de l'intitulé n'est pas une compétence, sauf
+    si une exigence ou une mission le demande."""
+    if re.match(r"(?:stagiaire|stage|alternan\w+|apprenti\w*)\b", term, re.IGNORECASE):
+        return True
+    in_title = " " in term and has_term(analysis.get("title") or "", term)
+    return in_title and not any(has_term(t, term) for t in _asked_texts(analysis))
+
+
 def expected_keywords(analysis: dict[str, Any]) -> list[dict[str, Any]]:
     """Mots-clés attendus du candidat : termes nettoyés, sans phrase ni vocabulaire de l'employeur."""
     employer = {_fold(t) for t in analysis.get("employerTerms") or []}
+    # « M2 », « mathématiques appliquées » : la formation demandée se compare au diplôme réel, elle ne s'ajoute pas.
+    asked = analysis.get("requirements") or []
+    degree = [r.get("text") or "" for r in asked if r.get("category") == "DIPLOME"]
+    other = [r.get("text") or "" for r in asked if r.get("category") != "DIPLOME"] + list(
+        analysis.get("missions") or []
+    )
     seen: dict[str, dict[str, Any]] = {}
     for k in analysis.get("keywords") or []:
         term = clean_term(k["term"])
         if not term or is_phrase(term) or _fold(term) in employer or _fold(k["term"]) in employer:
             continue  # une phrase se juge par le sens (T3), pas mot pour mot
+        if is_title_fragment(term, analysis):
+            continue
+        if any(has_term(d, term) for d in degree) and not any(has_term(o, term) for o in other):
+            continue
         known = seen.get(_fold(term))
         if known:
             known["weight"] = max(known["weight"], k.get("weight", 1))
@@ -182,3 +202,12 @@ def cv_plain(cv: dict[str, Any]) -> str:
     for g in cv.get("skills") or []:
         parts += [g.get("category"), *(g.get("items") or [])]
     return "\n".join(p for p in parts if p)
+
+
+def offer_sentences(analysis: dict[str, Any]) -> list[str]:
+    """Les phrases de l'offre qu'un CV ne doit pas recopier (l'intitulé du poste, lui, peut être repris)."""
+    return [
+        *(analysis.get("missions") or []),
+        *(r.get("text") or "" for r in analysis.get("requirements") or []),
+        analysis.get("profileSummary") or "",
+    ]

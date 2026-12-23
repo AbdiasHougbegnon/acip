@@ -21,6 +21,7 @@ log = logging.getLogger("acip.worker")
 
 SUBMIT_TYPE = "application.submit"
 # Tâches qui pilotent Chrome et n'utilisent aucun modèle : voie séparée, jamais derrière un CV en cours.
+OFFER_TYPES = ("offer.analyze", "match.compute")
 CHROME_TYPES = (SUBMIT_TYPE, "offer.fetch")
 MEMORY_RETRY_DELAY_S = 300
 OLLAMA_RETRY_DELAY_S = 60
@@ -76,12 +77,15 @@ class Worker:
         self._last_inventory = 0.0
         self._ollama_backoff = 10.0
         # Voie « submit » : l'envoi dans Chrome n'utilise aucun modèle, il ne doit pas attendre un CV en cours.
-        self.types = (
-            [t for t in CHROME_TYPES if t in pipelines]
-            if lane == "submit"
-            else [t for t in pipelines if t not in CHROME_TYPES]
-        )
-        self.worker_id = settings.acip_worker_id + ("-submit" if lane == "submit" else "")
+        # Voies « offers » et « cv » (Ollama distant) : elles emploient deux modèles différents, que la VM fait tourner
+        # ensemble presque aussi vite que séparément. L'analyse des offres n'attend plus la fin d'un CV, ni l'inverse.
+        self.types = [
+            t
+            for t in pipelines
+            if (lane == "submit") == (t in CHROME_TYPES)
+            and (lane not in ("offers", "cv") or (lane == "offers") == (t in OFFER_TYPES))
+        ]
+        self.worker_id = settings.acip_worker_id + ("" if lane in ("ai", "cv") else f"-{lane}")
 
     # --- boucle -------------------------------------------------------------------------------------------
 
@@ -107,7 +111,7 @@ class Worker:
             self._ollama_backoff = min(self._ollama_backoff * 2, self.settings.ollama_retry_max_s)
             return False
         self._ollama_backoff = 10.0
-        if self.lane != "submit":
+        if self.lane in ("ai", "cv"):
             self.maybe_report_inventory()
         task = self.backend.lease(self.worker_id, self.types)
         if task is None:

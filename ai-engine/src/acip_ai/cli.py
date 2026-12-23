@@ -59,21 +59,40 @@ def _logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
 
 
+def _ollama(settings: Settings) -> OllamaClient:
+    if not settings.ollama_remote_memory_gb:
+        return OllamaClient(settings.ollama_url, num_thread=settings.ollama_num_thread)
+    return OllamaClient(
+        settings.ollama_url,
+        fixed_ctx=settings.ollama_remote_ctx,
+        num_thread=settings.ollama_num_thread,
+        keep_alive="24h",
+    )
+
+
 def worker_main() -> None:
     _logging()
     settings = Settings()
     if not settings.acip_worker_token.get_secret_value():
         sys.exit("ACIP_WORKER_TOKEN manquant : lance scripts/setup.ps1 pour créer .env.")
-    ollama = OllamaClient(settings.ollama_url)
+    ollama = _ollama(settings)
     backend = BackendClient(settings.acip_backend_url, settings.acip_worker_token.get_secret_value())
     guard = _guard(ollama, settings)
-    worker = Worker(settings, backend, ollama, PIPELINES, guard)
+    parallel = bool(
+        settings.ollama_remote_memory_gb
+    )  # un PC sans carte graphique ne porte qu'un modèle à la fois
+    worker = Worker(settings, backend, ollama, PIPELINES, guard, lane="cv" if parallel else "ai")
     # Voie séparée pour l'envoi dans Chrome : « Valider » ne doit pas attendre la fin d'un CV en cours.
     submit_lane = Worker(settings, backend, ollama, PIPELINES, guard, lane="submit")
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     threading.Thread(target=submit_lane.run_forever, args=(stop,), name="submit-lane", daemon=True).start()
+    if parallel:
+        offers_lane = Worker(settings, backend, ollama, PIPELINES, guard, lane="offers")
+        threading.Thread(
+            target=offers_lane.run_forever, args=(stop,), name="offers-lane", daemon=True
+        ).start()
     worker.run_forever(stop)
 
 
@@ -98,7 +117,7 @@ def bench_main() -> None:
     args = parser.parse_args()
 
     settings = Settings()
-    ollama = OllamaClient(settings.ollama_url)
+    ollama = _ollama(settings)
     backend = BackendClient(settings.acip_backend_url, settings.acip_worker_token.get_secret_value())
     try:
         routes = backend.model_routes()

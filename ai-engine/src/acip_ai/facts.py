@@ -76,6 +76,8 @@ def _level(text: str | None) -> int | None:
         plain = _plain(text)
         if re.search(r"\b(?:master 1|m1)\b", plain):
             return 4
+        if re.search(r"\b(?:master 2|m2)\b", plain):
+            return 5
         words = set(plain.split())
         levels = [v for word, v in _DEGREE_WORDS.items() if word in words]
     return min(levels) if levels else None

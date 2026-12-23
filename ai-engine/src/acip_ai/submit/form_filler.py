@@ -8,7 +8,10 @@ Ce qui arrête toujours la soumission automatique et laisse la main à l'utilisa
 - une page de connexion ;
 - une case de consentement obligatoire, sauf si l'utilisateur a autorisé son acceptation dans la configuration ;
 - un champ obligatoire que les règles ne savent pas remplir ;
+- une étape inconnue, ou qui ne bouge pas après le clic ;
 - l'absence de confirmation après le clic : rien n'est alors déclaré envoyé.
+
+Un formulaire peut avoir plusieurs étapes (coordonnées, questions, récapitulatif) : chacune passe par les mêmes contrôles.
 """
 
 import contextlib
@@ -27,8 +30,28 @@ APPLY = re.compile(
 SUBMIT = re.compile(
     r"(envoyer|postuler|soumettre|valider (ma|la) candidature|continuer|suivant|submit|apply|send|continue|next)", re.I
 )
+# Boutons d'un formulaire qui ne font pas avancer la candidature.
+NOT_NEXT = re.compile(
+    r"retour|pr[ée]c[ée]dent|annuler|modifier|supprimer|ajouter|brouillon|\b(avec|with|back|previous|cancel|edit)\b", re.I
+)
+# Sur une étape sans champ (récapitulatif), seul un bouton qui parle explicitement de la candidature est cliqué.
+FINAL = re.compile(
+    r"(envoyer|soumettre|valider|confirmer|finaliser|transmettre) (ma|la|votre) candidature|submit (my |your )?application",
+    re.I,
+)
+MAX_STEPS = 6
+ABOUT_APPLICATION = re.compile(r"candidat|postul|recrut|application|motivation", re.I)
+DECOY = re.compile(r"alerte|newsletter|recherche|cookie|m[ée]tier.*lieu", re.I)
+# Tant que l'adresse n'est pas confirmée, le site peut garder la candidature sans la transmettre.
+EMAIL_CHECK = re.compile(
+    r"(confirme[rz]?|valide[rz]?|v[ée]rifie[rz]?|activer?z?) (votre|ton) (adresse )?(e-?mail|courriel|compte)"
+    r"|(confirm|verify) your (e-?mail|account)",
+    re.I,
+)
 CONFIRMED = re.compile(
-    r"(merci pour votre candidature|candidature (a bien été|bien) (reçue|envoyée|transmise)|votre candidature a été"
+    r"(merci pour votre candidature"
+    r"|(?<!une fois votre )(?<!une fois la )(?<!une fois ta )candidature "
+    r"(a bien été |a été |est bien |est |bien )?(reçue|envoyée|transmise|enregistrée|prise en compte)\b"
     r"|thank you for (applying|your application)|application (has been )?(received|submitted|sent))",
     re.I,
 )
@@ -172,8 +195,9 @@ def fill_and_submit(
     )
     if outcome.status != "SUBMITTED" and not outcome.screenshot:
         with contextlib.suppress(Exception):
-            if not page.url.startswith("about:"):
-                page.screenshot(path=str(shot), full_page=True)
+            shown = page.context.pages[-1]  # le site a pu continuer dans un nouvel onglet
+            if not shown.url.startswith("about:"):
+                shown.screenshot(path=str(shot), full_page=True)
                 outcome.screenshot = str(shot)
     return outcome
 
@@ -189,7 +213,7 @@ def _fill_and_submit(
     allow_restricted: bool,
 ) -> Outcome:
     host = (urlparse(url).hostname or "").lower()
-    if not allow_restricted and any(host == h or host.endswith("." + h) for h in FORBIDDEN_HOSTS):
+    if not allow_restricted and _restricted(host):
         return Outcome(
             "NEEDS_USER",
             f"{host} interdit le remplissage par robot : postule toi-même avec les documents prêts dans la fiche.",
@@ -215,9 +239,156 @@ def _fill_and_submit(
             f"Aucun formulaire de candidature reconnu sur la page ({page.locator('form').count()} formulaire(s) vu(s), "
             "aucun ne demande un CV ou deux de tes coordonnées) : candidature à faire à la main.",
         )
+    filled: list[str] = []
+    for step in range(1, MAX_STEPS + 1):
+        if form is not None and (
+            stop := _fill_step(form, page, applicant, filled, accept_consent=accept_consent)
+        ):
+            return stop
+        if not click_submit:
+            return Outcome("NEEDS_USER", "Formulaire rempli ; l'envoi final est réservé à toi (réglage).", filled)
+        button = _next_button(form) if form is not None else _final_button(page)
+        if button is None:
+            if step == 1:
+                reason = "Bouton d'envoi introuvable dans le formulaire de candidature."
+            else:
+                reason = (
+                    "Pas de message de confirmation après l'envoi "
+                    f"(étape {step} non reconnue) : vérifie dans Chrome avant de déclarer la candidature envoyée."
+                )
+            return Outcome("NEEDS_USER", reason, filled)
+        before, state = page.inner_text("body"), _state(page)
+        button.click()
+        page = _settle(page)
+        with contextlib.suppress(Exception):
+            page.screenshot(path=str(shot), full_page=True)
+        text = page.inner_text("body")
+        if (check := EMAIL_CHECK.search(text)) and check.group(0) not in before:
+            return Outcome(
+                "NEEDS_USER",
+                "Le site demande de confirmer ton adresse e-mail : ouvre le message reçu, puis vérifie que la "
+                "candidature est bien partie.",
+                filled,
+            )
+        if (found := CONFIRMED.search(text)) and found.group(0) not in before:
+            start = max(0, found.start() - 60)
+            return Outcome(
+                "SUBMITTED",
+                "Confirmation reçue.",
+                filled,
+                text[start : found.end() + 120].strip(),
+                str(shot) if shot.exists() else None,
+            )
+        if reason := _blocked(page):
+            return Outcome("NEEDS_USER", f"Après le clic (étape {step}) : " + reason, filled)
+        host = (urlparse(page.url).hostname or "").lower()
+        if not allow_restricted and _restricted(host):
+            return Outcome("NEEDS_USER", f"La candidature continue sur {host}, à finir par toi.", filled)
+        if _state(page) == state:
+            return Outcome(
+                "NEEDS_USER",
+                f"L'étape {step} n'avance pas après le clic{_page_errors(page)} : à vérifier par toi.",
+                filled,
+            )
+        form = _following_form(page)
+    return Outcome("NEEDS_USER", f"Plus de {MAX_STEPS} étapes sans confirmation : à finir par toi.", filled)
+
+
+def _following_form(page: Any) -> Any | None:
+    """L'étape suivante : coordonnées, récapitulatif, ou questions qui parlent de la candidature (pas une alerte)."""
+    if (form := _application_form(page)) is not None:
+        return form
+    if (button := _final_button(page)) is not None:
+        form = button.locator("xpath=ancestor::form[1]")
+        return form if form.count() else None
+    forms = page.locator("form")
+    for i in range(min(forms.count(), 15)):
+        form = forms.nth(i)
+        if not form.locator("input:visible, textarea:visible, select:visible").count():
+            continue
+        text = form.inner_text()
+        if ABOUT_APPLICATION.search(text) and not DECOY.search(text) and _next_button(form) is not None:
+            return form
+    return None
+
+
+def _restricted(host: str) -> bool:
+    return any(host == h or host.endswith("." + h) for h in FORBIDDEN_HOSTS)
+
+
+def _settle(page: Any) -> Any:
+    """Attend la page suivante, y compris si le site l'ouvre dans un nouvel onglet."""
+    page.wait_for_timeout(1_000)
+    page = page.context.pages[-1]
+    # Certaines pages ne se stabilisent jamais : on lit le texte quand même.
+    with contextlib.suppress(Exception):
+        page.wait_for_load_state("networkidle", timeout=15_000)
+    page.wait_for_timeout(1_000)
+    return page
+
+
+def _state(page: Any) -> tuple:
+    """Ce qui distingue une étape de la suivante : adresse, titres, champs et boutons affichés."""
+    return (
+        page.url,
+        page.evaluate(
+            """() => [...document.querySelectorAll('h1,h2,h3,legend,input,select,textarea,button')]
+                .filter(e => e.offsetParent && !e.closest('[role=alert]'))
+                .map(e => /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) ? e.type + ':' + (e.name || e.id) : e.innerText.trim())
+                .join('|')"""
+        ),
+    )
+
+
+def _page_errors(page: Any) -> str:
+    shown = page.locator("[role=alert]:visible, [class*=error i]:visible, .invalid-feedback:visible")
+    texts = [t for i in range(min(shown.count(), 5)) if (t := " ".join(shown.nth(i).inner_text().split()))]
+    return f" (« {' ; '.join(dict.fromkeys(texts))[:200]} »)" if texts else ""
+
+
+def _button_text(button: Any) -> str:
+    return button.evaluate("e => (e.innerText || e.value || e.getAttribute('aria-label') || '').trim()")
+
+
+def _next_button(form: Any) -> Any | None:
+    """Le bouton qui fait avancer : type submit d'abord, sinon un libellé reconnu ; jamais « Retour »."""
+    buttons = form.locator("button[type=submit]:visible, input[type=submit]:visible")
+    for i in range(buttons.count()):
+        if not NOT_NEXT.search(_button_text(buttons.nth(i))):
+            return buttons.nth(i)
+    buttons = form.get_by_role("button", name=SUBMIT)
+    for i in range(buttons.count()):
+        if buttons.nth(i).is_visible() and not NOT_NEXT.search(_button_text(buttons.nth(i))):
+            return buttons.nth(i)
+    return None
+
+
+def _final_button(page: Any) -> Any | None:
+    buttons = page.get_by_role("button", name=FINAL)
+    for i in range(buttons.count()):
+        if buttons.nth(i).is_visible():
+            return buttons.nth(i)
+    return None
+
+
+def _wait_for_upload(page: Any) -> None:
+    """Le site envoie souvent le CV dès qu'il est choisi : cliquer trop tôt ferait partir la candidature sans lui."""
+    page.wait_for_timeout(500)
+    with contextlib.suppress(Exception):
+        page.wait_for_load_state("networkidle", timeout=20_000)
+    with contextlib.suppress(Exception):
+        page.wait_for_function(
+            "() => ![...document.querySelectorAll('[aria-busy=true], progress')].some(e => e.offsetParent)",
+            timeout=20_000,
+        )
+
+
+def _fill_step(
+    form: Any, page: Any, applicant: Applicant, filled: list[str], *, accept_consent: bool
+) -> Outcome | None:
+    """Remplit l'étape affichée ; rend un arrêt si elle demande quelque chose que les règles ne savent pas donner."""
     form_fields = form.locator("input:visible, textarea:visible, select:visible")
 
-    filled: list[str] = []
     missing: list[str] = []
     files = form.locator("input[type=file]")
     file_count = files.count()
@@ -230,6 +401,8 @@ def _fill_and_submit(
         elif CV_FILE.search(label) or file_count == 1:
             el.set_input_files(str(applicant.cv_pdf))
             filled.append("CV (PDF)")
+    if file_count:
+        _wait_for_upload(page)
 
     for i in range(form_fields.count()):
         el = form_fields.nth(i)
@@ -248,8 +421,13 @@ def _fill_and_submit(
                     )
                 el.check()
                 filled.append("consentement")
-            elif required and not el.is_checked():
-                missing.append(label.strip()[:80] or kind)
+            elif required and not el.evaluate(
+                "e => e.checked || (e.type === 'radio' && [...document.getElementsByName(e.name)].some(x => x.checked))"
+            ):
+                question = el.evaluate("e => e.closest('fieldset')?.querySelector('legend')?.innerText || ''")
+                text = (question or label).strip()[:80] or kind
+                if text not in missing:
+                    missing.append(text)
             continue
         if el.input_value():
             continue
@@ -270,45 +448,5 @@ def _fill_and_submit(
             missing.append(label.strip()[:80] or kind)
 
     if missing:
-        page.screenshot(path=str(shot), full_page=True)
-        return Outcome(
-            "NEEDS_USER",
-            "Champs obligatoires non reconnus : " + " ; ".join(missing),
-            filled,
-            screenshot=str(shot),
-        )
-    if not click_submit:
-        page.screenshot(path=str(shot), full_page=True)
-        return Outcome(
-            "NEEDS_USER",
-            "Formulaire rempli ; l'envoi final est réservé à toi (réglage).",
-            filled,
-            screenshot=str(shot),
-        )
-
-    submit = form.locator("button[type=submit]:visible, input[type=submit]:visible").first
-    if not submit.count():
-        submit = form.get_by_role("button", name=SUBMIT).first
-    if not submit.count():
-        return Outcome("NEEDS_USER", "Bouton d'envoi introuvable dans le formulaire de candidature.", filled)
-    submit.click()
-    # Certaines pages ne se stabilisent jamais : on lit le texte quand même.
-    with contextlib.suppress(Exception):
-        page.wait_for_load_state("networkidle", timeout=15_000)
-    page.wait_for_timeout(1_500)
-    page.screenshot(path=str(shot), full_page=True)
-    if reason := _blocked(page):
-        return Outcome("NEEDS_USER", "Après le clic : " + reason, filled, screenshot=str(shot))
-    text = page.inner_text("body")
-    found = CONFIRMED.search(text)
-    if not found:
-        return Outcome(
-            "NEEDS_USER",
-            "Pas de message de confirmation après l'envoi : vérifie dans Chrome avant de déclarer la candidature envoyée.",
-            filled,
-            screenshot=str(shot),
-        )
-    start = max(0, found.start() - 60)
-    return Outcome(
-        "SUBMITTED", "Confirmation reçue.", filled, text[start : found.end() + 120].strip(), str(shot)
-    )
+        return Outcome("NEEDS_USER", "Champs obligatoires non reconnus : " + " ; ".join(missing), filled)
+    return None
