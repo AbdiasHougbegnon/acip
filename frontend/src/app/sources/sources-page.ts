@@ -1,5 +1,5 @@
 import { DatePipe, JsonPipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 
 import { DiscoveryApi, type Company, type DiscoveryRun, type DiscoverySource } from '../core/discovery-api'
 import { errorMessage } from '../core/profile-api'
@@ -10,62 +10,66 @@ import { errorMessage } from '../core/profile-api'
   imports: [DatePipe, JsonPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h1>Sources d'offres</h1>
-    @if (message(); as m) { <div class="notice" [class.error]="m.kind === 'error'">{{ m.text }}</div> }
-    <section class="card">
-      <p class="small muted">La collecte tourne toutes les deux heures quand le portable est allumé et connecté ; les alertes e-mail sont lues toutes les deux minutes. Les clés et mots de passe se règlent dans <code>.env</code>, jamais ici.</p>
-      <button type="button" class="primary" [disabled]="busy()" (click)="runNow()">Lancer une collecte maintenant</button>
-    </section>
-    @for (s of sources(); track s.id) {
-      <section class="card">
-        <h2>{{ s.name }}
-          @if (!s.configured) { <span class="badge">non configurée</span> }
-        </h2>
-        <label class="field check"><input type="checkbox" [checked]="s.enabled" (change)="toggle(s, $any($event.target).checked)" /> Active</label>
-        <p class="small">Dernier passage : {{ s.lastRunAt ? (s.lastRunAt | date: 'medium') : 'jamais' }} {{ s.lastStatus ?? '' }}
-          @if (s.lastError) { <br /><span class="muted">{{ s.lastError }}</span> }</p>
-        <label class="field">Réglages
-          <textarea rows="5" [value]="s.config | json" (change)="edit(s, $any($event.target).value)"></textarea>
-        </label>
-      </section>
-    }
-    <section class="card">
-      <h2>Entreprises suivies <span class="count">{{ companies().length }}</span></h2>
-      <p class="small muted">Les sites carrières sont lus quand l'entreprise publie ses offres via une API publique : Greenhouse (identifiant du « board »), Lever (identifiant du site) ou SmartRecruiters (identifiant de l'entreprise). Les autres restent couvertes par La bonne alternance et les alertes e-mail. Composition du CAC 40 à vérifier sur le site d'Euronext.</p>
-      <div class="row-actions">
-        <label class="field">Ajouter une entreprise<input type="text" [value]="newCompany()" (input)="newCompany.set($any($event.target).value)" /></label>
-        <button type="button" [disabled]="!newCompany().trim()" (click)="addCompany()">Ajouter</button>
+    @if (message(); as m) { <div class="notice toast" [class.error]="m.kind === 'error'" role="status"><span class="grow">{{ m.text }}</span><button type="button" class="link" (click)="message.set(null)">Fermer</button></div> }
+    <div class="stack">
+      <div class="row-flex wrap">
+        <p class="muted grow" style="margin: 0">ACIP cherche de nouvelles offres toutes les deux heures, et lit tes alertes e-mail en continu.</p>
+        <button type="button" class="primary" [disabled]="busy()" (click)="runNow()">{{ busy() ? 'Recherche…' : 'Chercher maintenant' }}</button>
       </div>
-      <table class="grid-table">
-        <thead><tr><th>Suivie</th><th>Entreprise</th><th>Site carrières</th><th>ATS</th><th>Identifiant</th><th>Dernière lecture</th><th></th></tr></thead>
-        <tbody>
-          @for (c of companies(); track c.id) {
-            <tr>
-              <td><input type="checkbox" [checked]="c.enabled" [attr.aria-label]="'Suivre ' + c.name" (change)="saveCompany(c, { enabled: $any($event.target).checked })" /></td>
-              <td>{{ c.name }}@if (c.cac40) { <span class="small muted"> CAC 40</span> }</td>
-              <td><input type="url" [value]="c.careers_url ?? ''" [attr.aria-label]="'Site carrières de ' + c.name" (change)="saveCompany(c, { careersUrl: $any($event.target).value })" /></td>
-              <td><select [value]="c.ats_kind ?? ''" [attr.aria-label]="'ATS de ' + c.name" (change)="kinds[c.id] = $any($event.target).value; saveAts(c)">
-                <option value="">—</option><option value="GREENHOUSE">Greenhouse</option><option value="LEVER">Lever</option><option value="SMARTRECRUITERS">SmartRecruiters</option>
-              </select></td>
-              <td><input type="text" [value]="c.ats_id ?? ''" [attr.aria-label]="'Identifiant ATS de ' + c.name" (change)="ids[c.id] = $any($event.target).value; saveAts(c)" /></td>
-              <td class="small">{{ c.last_run_at ? (c.last_run_at | date: 'short') : '' }} {{ c.last_status ?? '' }} @if (c.last_error) { <span class="muted">{{ c.last_error }}</span> }</td>
-              <td>@if (!c.cac40) { <button type="button" class="link" (click)="deleteCompany(c)">Retirer</button> }</td>
-            </tr>
+      <section class="card">
+        <ul class="rows">
+          @for (s of sources(); track s.id) {
+            <li style="padding: 12px 0">
+              <div class="row-flex">
+                <div class="grow"><span class="row-title">{{ s.name }}</span>
+                  <span class="row-sub">@if (!s.configured) { À configurer dans le fichier .env } @else if (s.lastStatus === 'FAILED') { Dernier passage en échec } @else { {{ s.lastRunAt ? 'Dernier passage le ' + (s.lastRunAt | date: 'd MMM à HH:mm') : 'Jamais lancée' }} }</span></div>
+                <label class="field check"><input type="checkbox" [checked]="s.enabled" [attr.aria-label]="'Activer ' + s.name" (change)="toggle(s, $any($event.target).checked)" /> Active</label>
+              </div>
+              @if (s.lastError) { <p class="small muted" style="margin: 6px 0 0">{{ s.lastError }}</p> }
+              <details class="small"><summary class="muted" style="cursor: pointer; padding: 6px 0">Réglages avancés</summary>
+                <textarea class="code" rows="6" [attr.aria-label]="'Réglages de ' + s.name" [value]="s.config | json" (change)="edit(s, $any($event.target).value)"></textarea></details>
+            </li>
           }
-        </tbody>
-      </table>
-    </section>
-    <section class="card">
-      <h2>Historique</h2>
-      <table class="grid-table">
-        <thead><tr><th>Début</th><th>Source</th><th>Statut</th><th>Trouvées</th><th>Nouvelles</th><th>Message</th></tr></thead>
-        <tbody>
-          @for (r of runs(); track r.id) {
-            <tr><td>{{ r.startedAt | date: 'short' }}</td><td>{{ name(r.sourceId) }}</td><td>{{ r.status }}</td><td>{{ r.found }}</td><td>{{ r.created }}</td><td class="small">{{ r.message }}</td></tr>
-          } @empty { <tr><td colspan="6" class="muted">Aucun passage pour l'instant.</td></tr> }
-        </tbody>
-      </table>
-    </section>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>Entreprises suivies</h2>
+        <div class="row-flex wrap" style="margin-bottom: 8px">
+          <input type="search" class="grow" aria-label="Chercher ou ajouter une entreprise" placeholder="Chercher ou ajouter une entreprise" [value]="newCompany()" (input)="newCompany.set($any($event.target).value)" />
+          <button type="button" [disabled]="!newCompany().trim() || shownCompanies().length > 0" (click)="addCompany()">Ajouter</button>
+        </div>
+        <ul class="rows" style="max-height: 440px; overflow-y: auto">
+          @for (c of shownCompanies(); track c.id) {
+            <li>
+              <div class="row-flex" style="padding: 8px 4px">
+                <label class="field check grow"><input type="checkbox" [checked]="c.enabled" [attr.aria-label]="'Suivre ' + c.name" (change)="saveCompany(c, { enabled: $any($event.target).checked })" /> {{ c.name }}</label>
+                @if (c.ats_kind) { <span class="pill ok">site lu</span> }
+                <button type="button" class="link small" [attr.aria-expanded]="editing() === c.id" (click)="editing.set(editing() === c.id ? null : c.id)">{{ editing() === c.id ? 'Fermer' : 'Modifier' }}</button>
+              </div>
+              @if (editing() === c.id) {
+                <div class="field-grid" style="padding: 4px 4px 16px">
+                  <label class="field wide">Site carrières<input type="url" [value]="c.careers_url ?? ''" (change)="saveCompany(c, { careersUrl: $any($event.target).value })" /></label>
+                  <label class="field">Outil de recrutement<select [value]="c.ats_kind ?? ''" (change)="kinds[c.id] = $any($event.target).value; saveAts(c)">
+                    <option value="">Inconnu</option><option value="GREENHOUSE">Greenhouse</option><option value="LEVER">Lever</option><option value="SMARTRECRUITERS">SmartRecruiters</option>
+                  </select></label>
+                  <label class="field">Identifiant<input type="text" [value]="c.ats_id ?? ''" (change)="ids[c.id] = $any($event.target).value; saveAts(c)" /></label>
+                  @if (c.last_error) { <p class="small muted wide">{{ c.last_error }}</p> }
+                  @if (!c.cac40) { <button type="button" class="link danger" style="text-align: left" (click)="deleteCompany(c)">Ne plus suivre</button> }
+                </div>
+              }
+            </li>
+          } @empty { <li class="empty">Aucune entreprise à ce nom. Tu peux l'ajouter.</li> }
+        </ul>
+      </section>
+      <details class="card"><summary class="row-title" style="cursor: pointer">Historique des recherches</summary>
+        <div class="table-wrap" style="margin-top: 12px"><table class="grid-table">
+          <thead><tr><th>Date</th><th>Source</th><th>Trouvées</th><th>Nouvelles</th><th>Message</th></tr></thead>
+          <tbody>
+            @for (r of runs(); track r.id) { <tr><td>{{ r.startedAt | date: 'd MMM, HH:mm' }}</td><td>{{ name(r.sourceId) }}</td><td>{{ r.found }}</td><td>{{ r.created }}</td><td class="small">{{ r.message }}</td></tr> }
+            @empty { <tr><td colspan="5" class="muted">Aucun passage pour l'instant.</td></tr> }
+          </tbody></table></div>
+      </details>
+    </div>
   `,
 })
 export class SourcesPage {
@@ -74,7 +78,13 @@ export class SourcesPage {
   protected readonly runs = signal<DiscoveryRun[]>([])
   protected readonly busy = signal(false)
   protected readonly companies = signal<Company[]>([])
+  /** Sert à chercher ; sans résultat, le même texte s'ajoute à la liste. */
   protected readonly newCompany = signal('')
+  protected readonly editing = signal<string | null>(null)
+  protected readonly shownCompanies = computed(() => {
+    const wanted = this.newCompany().trim().toLowerCase()
+    return this.companies().filter((c) => c.name.toLowerCase().includes(wanted))
+  })
   protected readonly kinds: Record<string, string> = {}
   protected readonly ids: Record<string, string> = {}
   protected readonly message = signal<{ kind: 'info' | 'error'; text: string } | null>(null)
@@ -167,7 +177,7 @@ export class SourcesPage {
     this.busy.set(true)
     try {
       const runs = await this.api.runNow()
-      this.message.set({ kind: 'info', text: runs.length ? `Collecte terminée : ${runs.map((r) => `${r.status}, ${r.created} nouvelle(s)`).join(' ; ')}` : 'Une collecte est déjà en cours.' })
+      this.message.set({ kind: 'info', text: runs.length ? `Recherche terminée : ${runs.reduce((n, r) => n + r.created, 0)} nouvelle(s) offre(s).` : 'Une recherche est déjà en cours.' })
       await this.load()
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })

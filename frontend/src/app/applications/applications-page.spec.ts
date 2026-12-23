@@ -24,6 +24,7 @@ const pending: Application = {
   offerCompany: 'Exemple SA',
   offerUrl: 'https://exemple.org/offre',
   offerLocation: 'Paris',
+  contract: 'STAGE',
   cvVersion: 1,
   atsPassed: 9,
   atsApplicable: 10,
@@ -34,6 +35,34 @@ const pending: Application = {
 }
 
 describe('ApplicationsPage', () => {
+  it('filtre par contrat et par statut, et cache les versions remplacées', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ApplicationsPage],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents()
+    const fixture = TestBed.createComponent(ApplicationsPage)
+    fixture.componentRef.setInput('contrat', 'EMPLOI')
+    fixture.componentRef.setInput('statut', 'A_VALIDER')
+    TestBed.inject(HttpTestingController).expectOne('/api/v1/applications').flush([
+      { ...pending, offerCompany: 'Stage SA', approvalDeadline: null },
+      { ...pending, id: 'a2', offerId: 'o2', offerCompany: 'Permanent SA', contract: 'CDI', approvalDeadline: null },
+      { ...pending, id: 'a3', offerId: 'o3', offerCompany: 'Envoyée SA', contract: 'CDI', status: 'SUBMITTED' },
+      { ...pending, id: 'a4', offerId: 'o2', offerCompany: 'Ancienne SA', contract: 'CDI', status: 'EXPIRED', cvVersion: 0 },
+    ])
+    await fixture.whenStable()
+    fixture.detectChanges()
+    const rows = () => [...(fixture.nativeElement as HTMLElement).querySelectorAll('.split-list .row')].map((r) => r.textContent)
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toContain('Permanent SA')
+    fixture.componentRef.setInput('contrat', undefined)
+    fixture.componentRef.setInput('statut', 'TOUTES')
+    await fixture.whenStable()
+    fixture.detectChanges()
+    expect(rows()).toHaveLength(3)
+    expect(rows().join()).not.toContain('Ancienne SA')
+    fixture.destroy()
+  })
+
   it('liste les candidatures avec le temps restant et approuve sur « Valider »', async () => {
     await TestBed.configureTestingModule({
       imports: [ApplicationsPage],
@@ -48,7 +77,8 @@ describe('ApplicationsPage', () => {
     expect(page.textContent).toContain('Exemple SA')
     expect(page.textContent).toMatch(/3[45] min/)
 
-    ;(page.querySelector('tbody tr') as HTMLElement).click()
+    ;(page.querySelector('.split-list .row') as HTMLElement).click()
+    fixture.detectChanges()
     http.expectOne('/api/v1/applications/a1/events').flush([])
     await fixture.whenStable()
     fixture.detectChanges()

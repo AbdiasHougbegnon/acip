@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { firstValueFrom } from 'rxjs'
 
+import type { ContractKind } from './contracts'
+
 export type OfferStatus = 'ANALYZING' | 'ANALYZED' | 'FAILED'
 
 export type OfferSummary = {
@@ -17,6 +19,7 @@ export type OfferSummary = {
   matchStatus: MatchStatus | null
   fit: number | null
   priority: Priority | null
+  contract: ContractKind
 }
 
 export type MatchStatus = 'NO_PROFILE' | 'COMPUTING' | 'DONE' | 'FAILED'
@@ -95,7 +98,7 @@ export type OfferDetail = {
   match: Match | null
 }
 
-export type CvStatus = 'GENERATING' | 'EVALUATING' | 'OPTIMIZING' | 'READY' | 'BLOCKED' | 'FAILED'
+export type CvStatus = 'GENERATING' | 'EVALUATING' | 'OPTIMIZING' | 'READY' | 'FAILED'
 export type AtsFailure = { reason: string; correctable: boolean; hint: string; section: string | null; terms: string[] }
 export type AtsTest = {
   id: string
@@ -115,7 +118,7 @@ export type AtsReport = {
   correctable: AtsFailure[]
   disclaimer: string
 }
-export type CvCheck = { level: 'BLOQUANT' | 'ATTENTION'; where: string; message: string }
+export type CvCheck = { level: 'ATTENTION'; where: string; message: string }
 export type CvAdded = { kind: 'COMPETENCE' | 'MISSION'; text: string; where: string; terms?: string[] }
 export type CvContent = {
   title: string

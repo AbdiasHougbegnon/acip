@@ -1,12 +1,15 @@
 import { DatePipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core'
-
-import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core'
+import { DomSanitizer } from '@angular/platform-browser'
+import { Router, RouterLink } from '@angular/router'
 
 import { OffersApi, type Condition, type CvVersion, type Level, type OfferDetail, type OfferSummary, type PrepGroup, type Prerequisite, type Prerequisites } from '../core/offers-api'
+import { ContractFilter } from '../core/contract-filter'
+import { CONTRACT_LABELS, matchesContract } from '../core/contracts'
 import { errorMessage } from '../core/profile-api'
+import { isWide } from '../core/screen'
 
-type ImportMode = 'text' | 'url' | 'file'
+type Tab = 'offre' | 'cv' | 'entretien' | 'profil'
 
 const POLL_MS = 5000
 
@@ -25,82 +28,119 @@ const CONDITION_LABELS: Record<Condition['status'], string> = {
   INCONNU: 'inconnu',
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  TECHNIQUE: 'Technique',
-  COMPORTEMENTALE: 'Savoir-être',
-  DIPLOME: 'Diplôme',
-  LANGUE: 'Langue',
-  EXPERIENCE: 'Expérience',
-  AUTRE: 'Autre',
-}
+const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-/** Offres : import (texte collé, page web, fichier), liste, analyse détaillée par la Crew « Job Intelligence ». */
+/** Offres : recherche et filtre par contrat, liste d'un côté, fiche de l'autre (l'offre, le CV, l'entretien, ton profil). */
 @Component({
   selector: 'app-offers-page',
-  imports: [DatePipe],
+  imports: [ContractFilter, DatePipe, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './offers-page.html',
 })
 export class OffersPage {
   private readonly api = inject(OffersApi)
   private readonly sanitizer = inject(DomSanitizer)
+  private readonly router = inject(Router)
 
-  protected readonly mode = signal<ImportMode>('text')
-  protected readonly text = signal('')
-  protected readonly url = signal('')
+  protected readonly adding = signal(false)
+  /** Lien ou texte collé : l'un ou l'autre est reconnu tout seul. */
+  protected readonly pasted = signal('')
   protected readonly busy = signal(false)
   protected readonly message = signal<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   protected readonly offers = signal<OfferSummary[]>([])
   protected readonly selected = signal<OfferDetail | null>(null)
-  protected readonly showText = signal(false)
-  protected readonly categoryLabels = CATEGORY_LABELS
+  protected readonly loaded = signal(false)
+  protected readonly query = signal('')
+  protected readonly tab = signal<Tab>('offre')
+  protected readonly tabs: { id: Tab; label: string }[] = [
+    { id: 'offre', label: "L'offre" },
+    { id: 'cv', label: 'CV et lettre' },
+    { id: 'entretien', label: 'Entretien' },
+    { id: 'profil', label: 'Ton profil' },
+  ]
   protected readonly levelLabels = LEVEL_LABELS
   protected readonly conditionLabels = CONDITION_LABELS
-  protected readonly levels: Level[] = ['EXACT', 'PARTIEL', 'INDIRECT', 'ABSENT', 'INCONNU']
 
   protected readonly cvs = signal<CvVersion[]>([])
   protected readonly cvSelected = signal<CvVersion | null>(null)
   protected readonly prep = signal<Prerequisites | null>(null)
   protected readonly prepGroups: { id: PrepGroup; label: string }[] = [
-    { id: 'IMPERATIF', label: 'À maîtriser impérativement' },
+    { id: 'IMPERATIF', label: 'À maîtriser' },
     { id: 'APPROFONDIR', label: 'À approfondir' },
-    { id: 'COMPLEMENTAIRE', label: 'Connaissances complémentaires' },
+    { id: 'COMPLEMENTAIRE', label: 'En complément' },
   ]
   protected readonly cvPhoto = signal(true)
   protected readonly cvBusy = signal(false)
-  protected readonly cvPreview = computed<SafeResourceUrl | null>(() => {
+  /** L'aperçu ne se recharge que si l'adresse change, pas à chaque actualisation de la liste. */
+  private readonly previewUrl = computed(() => {
     const cv = this.cvSelected()
-    if (!cv || !cv.cv) return null
-    return this.sanitizer.bypassSecurityTrustResourceUrl(this.api.cvFile(cv.id, 'pdf', this.cvPhoto(), false))
+    return cv?.cv ? this.api.cvFile(cv.id, 'pdf', this.cvPhoto(), false) : null
   })
-  protected readonly cvBlocking = computed(() => this.cvSelected()?.cv?.checks.filter((c) => c.level === 'BLOQUANT') ?? [])
-
-  protected readonly mandatoryCount = computed(
-    () => this.selected()?.analysis?.requirements.filter((r) => r.mandatory).length ?? 0,
-  )
+  protected readonly cvPreview = computed(() => {
+    const url = this.previewUrl()
+    // Le CV à la largeur de la page, sans la colonne de miniatures du lecteur PDF.
+    return url ? this.sanitizer.bypassSecurityTrustResourceUrl(`${url}#navpanes=0&view=FitH`) : null
+  })
+  protected readonly realCvs = computed(() => this.cvs().filter((c) => !c.lab && c.status !== 'FAILED'))
+  protected readonly writing = computed(() => this.realCvs().find((c) => c.status !== 'READY') ?? null)
+  /** Seulement ce que l'annonce précise : pas de ligne vide. */
+  protected readonly facts = computed(() => {
+    const a = this.selected()?.analysis
+    return [
+      { label: 'Début', value: a?.startDate },
+      { label: 'Durée', value: a?.durationMonths ? `${a.durationMonths} mois` : null },
+      { label: 'Rythme', value: a?.rhythm },
+      { label: 'Niveau', value: a?.educationLevel },
+      { label: 'Télétravail', value: a?.remote },
+    ].filter((f) => !!f.value)
+  })
 
   private poll: ReturnType<typeof setInterval> | null = null
 
   /** ?offre=<id> : ouvre directement la fiche (lien depuis une candidature ou une notification). */
   readonly offre = input<string>()
 
+  /** ?contrat=STAGE : filtre gardé dans l'adresse, donc partagé avec les liens du tableau de bord. */
+  readonly contrat = input<string>()
+  protected readonly contractLabels = CONTRACT_LABELS
+  private readonly matching = computed(() => {
+    const words = fold(this.query()).split(/\s+/).filter(Boolean)
+    return this.offers().filter((o) => {
+      const text = fold(`${o.title ?? ''} ${o.company ?? ''} ${o.location ?? ''}`)
+      return words.every((w) => text.includes(w))
+    })
+  })
+  protected readonly matchingContracts = computed(() => this.matching().map((o) => o.contract))
+  protected readonly filtered = computed(() => this.matching().filter((o) => matchesContract(o.contract, this.contrat())))
+
+  /** Offre choisie (adresse ou clic) ; sinon, sur grand écran, la première de la liste. */
+  protected readonly chosen = linkedSignal<string | null>(() => this.offre() ?? null)
+  private readonly first = linkedSignal<string, string | null>({
+    source: () => `${this.contrat() ?? ''} ${this.loaded()}`,
+    computation: () => (isWide() ? (untracked(this.filtered)[0]?.id ?? null) : null),
+  })
+  protected readonly currentId = computed(() => this.chosen() ?? this.first())
+
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stopPolling())
-    void this.refresh().then(() => {
-      const wanted = this.offers().find((o) => o.id === this.offre())
-      if (wanted) void this.open(wanted)
+    void this.refresh()
+    effect(() => {
+      const id = this.currentId()
+      untracked(() => void this.open(id))
     })
   }
 
   protected async refresh(): Promise<void> {
     try {
       this.offers.set(await this.api.list())
+      this.loaded.set(true)
       const current = this.selected()
       if (current) {
         const fresh = this.offers().find((o) => o.id === current.offer.id)
         if (fresh && (fresh.status !== current.offer.status || fresh.matchStatus !== current.offer.matchStatus)) {
-          await this.open(fresh, false)
+          const detail = await this.api.detail(fresh.id)
+          if (this.currentId() === fresh.id) this.selected.set(detail)
         }
       }
       if (this.selected()) await this.refreshCvs()
@@ -112,13 +152,25 @@ export class OffersPage {
     }
   }
 
+  protected select(id: string | null): void {
+    this.chosen.set(id)
+    if (!id) this.first.set(null)
+    void this.router.navigate([], { queryParams: { offre: id }, queryParamsHandling: 'merge' })
+    globalThis.scrollTo?.({ top: 0 })
+  }
+
+  protected setContract(filter: string): void {
+    this.chosen.set(null)
+    void this.router.navigate([], { queryParams: { contrat: filter || null, offre: null }, queryParamsHandling: 'merge' })
+  }
+
   protected async submit(): Promise<void> {
     this.busy.set(true)
     this.message.set(null)
     try {
-      const offer = this.mode() === 'url' ? await this.api.importUrl(this.url()) : await this.api.importText(this.text())
-      this.text.set('')
-      this.url.set('')
+      const pasted = this.pasted().trim()
+      const offer = /^https?:\/\/\S+$/i.test(pasted) ? await this.api.importUrl(pasted) : await this.api.importText(pasted)
+      this.pasted.set('')
       await this.imported(offer)
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
@@ -146,21 +198,27 @@ export class OffersPage {
     this.message.set({
       kind: 'ok',
       text: offer.status === 'ANALYZING'
-        ? "Offre importée. L'analyse tourne sur ton PC : compte quelques minutes."
+        ? "Offre ajoutée. L'analyse prend quelques minutes."
         : 'Cette offre était déjà importée.',
     })
+    this.adding.set(false)
     await this.refresh()
-    await this.open(offer)
+    this.select(offer.id)
   }
 
-  protected async open(offer: OfferSummary, scroll = true): Promise<void> {
+  private async open(id: string | null): Promise<void> {
+    this.selected.set(null)
+    this.cvs.set([])
+    this.cvSelected.set(null)
+    this.prep.set(null)
+    this.tab.set('offre')
+    if (!id) return
     try {
-      this.selected.set(await this.api.detail(offer.id))
-      if (!scroll) return
-      this.cvSelected.set(null)
+      const detail = await this.api.detail(id)
+      if (this.currentId() !== id) return
+      this.selected.set(detail)
       await this.refreshCvs()
-      this.showText.set(false)
-      setTimeout(() => globalThis.document?.getElementById('offer-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      if (this.writing()) this.startPolling()
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
     }
@@ -170,7 +228,6 @@ export class OffersPage {
     try {
       await this.api.reanalyze(offer.id)
       await this.refresh()
-      await this.open(offer)
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
     }
@@ -180,7 +237,7 @@ export class OffersPage {
     if (!confirm(`Supprimer l'offre « ${offer.title ?? 'sans titre'} » et son analyse ?`)) return
     try {
       await this.api.delete(offer.id)
-      if (this.selected()?.offer.id === offer.id) this.selected.set(null)
+      this.select(null)
       await this.refresh()
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
@@ -191,18 +248,22 @@ export class OffersPage {
     return offer.title ?? (offer.status === 'ANALYZING' ? 'Analyse en cours…' : 'Offre sans titre')
   }
 
-  protected keywordSize(weight: number): string {
-    return weight >= 8 ? 'kw-strong' : weight >= 5 ? 'kw-medium' : 'kw-light'
-  }
-
   private async refreshCvs(): Promise<void> {
     const offer = this.selected()
     if (!offer) return
-    const versions = await this.api.cvVersions(offer.offer.id)
+    const [versions, prep] = await Promise.all([
+      this.api.cvVersions(offer.offer.id),
+      this.api.prerequisites(offer.offer.id).catch(() => null),
+    ])
+    if (this.currentId() !== offer.offer.id) return
     this.cvs.set(versions)
     const current = this.cvSelected()
     this.cvSelected.set(versions.find((v) => v.id === current?.id) ?? versions[0] ?? null)
-    this.prep.set(await this.api.prerequisites(offer.offer.id).catch(() => null))
+    this.prep.set(prep)
+  }
+
+  protected pickCv(id: string): void {
+    this.cvSelected.set(this.cvs().find((c) => c.id === id) ?? null)
   }
 
   protected prepItems(group: PrepGroup): Prerequisite[] {
@@ -228,7 +289,7 @@ export class OffersPage {
       this.cvSelected.set(created)
       await this.refreshCvs()
       this.startPolling()
-      this.message.set({ kind: 'ok', text: 'Génération lancée : rédaction, 10 tests ATS puis jusqu\'à 3 optimisations, sur ton PC. Compte 10 à 30 minutes.' })
+      this.message.set({ kind: 'ok', text: 'ACIP écrit le CV et la lettre. Compte 10 à 20 minutes : tu peux quitter cette page.' })
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
     } finally {
@@ -239,15 +300,13 @@ export class OffersPage {
   protected cvStatusLabel(cv: CvVersion): string {
     switch (cv.status) {
       case 'GENERATING':
-        return 'rédaction…'
+        return 'Rédaction en cours'
       case 'EVALUATING':
-        return `tests ATS, cycle ${cv.cycle}…`
+        return 'Vérification en cours'
       case 'OPTIMIZING':
-        return `optimisation ${cv.cycle + 1}/3…`
+        return 'Amélioration en cours'
       case 'READY':
         return cv.atsApplicable ? `${cv.atsPassed}/${cv.atsApplicable} tests` : 'prêt'
-      case 'BLOCKED':
-        return 'bloqué'
       default:
         return 'échec'
     }
@@ -268,9 +327,8 @@ export class OffersPage {
     return cv ? this.api.letterFile(cv.id, format) : '#'
   }
 
-  protected scoreClass(value: number | null): string {
-    if (value === null) return 'score'
-    return value >= 65 ? 'score good' : value >= 40 ? 'score mid' : 'score low'
+  protected percent(value: number | null): string {
+    return value === null ? 'inconnu' : `${value} %`
   }
 
   private startPolling(): void {

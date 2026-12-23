@@ -1,84 +1,77 @@
 import { DatePipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 
 import { MonitoringApi, type Monitoring, type Row } from '../core/monitoring-api'
 import { errorMessage } from '../core/profile-api'
 
-/** Monitoring des agents : file des tâches, exécutions récentes, file des échecs avec relance. */
+const TASK_LABELS: Record<string, string> = {
+  'offer.fetch': "Lecture d'une annonce",
+  'offer.analyze': "Analyse d'une offre",
+  'match.compute': 'Comparaison avec ton profil',
+  'cv.generate': "Rédaction d'un CV et d'une lettre",
+  'ats.evaluate': "Tests d'un CV",
+  'cv.optimize': "Amélioration d'un CV",
+  'application.submit': "Envoi d'une candidature",
+  'profile.extract': 'Lecture de ton document',
+}
+
+/** Activité : ce qu'ACIP fait en ce moment et ce qui a échoué ; le reste est replié. */
 @Component({
   selector: 'app-agents-page',
   imports: [DatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h1>Agents</h1>
-    @if (message(); as m) { <div class="notice" [class.error]="m.kind === 'error'">{{ m.text }}</div> }
+    @if (message(); as m) { <div class="notice toast" [class.error]="m.kind === 'error'" role="status"><span class="grow">{{ m.text }}</span><button type="button" class="link" (click)="message.set(null)">Fermer</button></div> }
     @if (data(); as d) {
-      <section class="card">
-        <div class="tiles">
-          <div class="tile"><b>{{ d.counts.waiting }}</b><span>en attente</span></div>
-          <div class="tile"><b>{{ d.counts.suspended }}</b><span>suspendues (réessai différé)</span></div>
-          <div class="tile"><b>{{ d.counts.running }}</b><span>en cours</span></div>
-          <div class="tile"><b>{{ d.counts.done24h }}</b><span>terminées (24 h)</span></div>
-          <div class="tile"><b>{{ d.counts.dead }}</b><span>en erreur</span></div>
-        </div>
-        <p class="small muted">Dernière activité du worker : {{ d.lastWorkerActivity ? (d.lastWorkerActivity | date: 'medium') : 'aucune' }}. Le worker tourne seulement quand le portable est allumé.</p>
-      </section>
-      @if (d.dead.length) {
-        <section class="card">
-          <h2>File des échecs</h2>
-          <table class="grid-table">
-            <thead><tr><th>Type</th><th>Tentatives</th><th>Dernière erreur</th><th></th></tr></thead>
-            <tbody>
-              @for (t of d.dead; track t['id']) {
-                <tr><td>{{ t['type'] }}</td><td>{{ t['attempts'] }}</td><td class="small">{{ t['last_error'] }}</td>
-                  <td><button type="button" (click)="retry(t)">Relancer</button></td></tr>
-              }
-            </tbody>
-          </table>
-        </section>
-      }
-      <section class="card">
-        <h2>En attente et en cours</h2>
-        <table class="grid-table">
-          <thead><tr><th>Type</th><th>Statut</th><th>Tentatives</th><th>Disponible à</th><th>Info</th></tr></thead>
-          <tbody>
-            @for (t of d.active; track t['id']) {
-              <tr><td>{{ t['type'] }}</td><td>{{ t['status'] }}</td><td>{{ t['attempts'] }}/{{ t['max_attempts'] }}</td>
-                <td>{{ t['available_at'] | date: 'short' }}</td><td class="small">{{ t['last_error'] }}</td></tr>
-            } @empty { <tr><td colspan="5" class="muted">File vide.</td></tr> }
-          </tbody>
-        </table>
-      </section>
-      <section class="card">
-        <h2>Par agent (7 jours)</h2>
-        <table class="grid-table">
-          <thead><tr><th>Type</th><th>Exécutions</th><th>Échecs</th><th>Durée moyenne</th><th>Jetons</th></tr></thead>
-          <tbody>
-            @for (t of d.byType; track t['type']) {
-              <tr><td>{{ t['type'] }}</td><td>{{ t['runs'] }}</td><td>{{ t['failed'] }}</td><td>{{ seconds(t['avg_ms']) }}</td><td>{{ t['tokens'] }}</td></tr>
-            }
-          </tbody>
-        </table>
-      </section>
-      <section class="card">
-        <h2>Dernières exécutions</h2>
-        <table class="grid-table">
-          <thead><tr><th>Fin</th><th>Type</th><th>Statut</th><th>Modèle</th><th>Consigne</th><th>Durée</th><th>Jetons</th><th>Erreur</th></tr></thead>
-          <tbody>
-            @for (r of d.runs; track r['id']) {
-              <tr><td>{{ r['finished_at'] | date: 'short' }}</td><td>{{ r['type'] }}</td><td>{{ r['status'] }}</td><td>{{ r['model'] }}</td>
-                <td>{{ r['prompt_version'] }}</td><td>{{ seconds(r['duration_ms']) }}</td>
-                <td>{{ (+(r['prompt_tokens'] ?? 0)) + (+(r['output_tokens'] ?? 0)) }}</td><td class="small">{{ r['error'] }}</td></tr>
-            }
-          </tbody>
-        </table>
-      </section>
+      <div class="stack">
+        <p style="margin: 0">{{ d.counts.running + d.counts.waiting + d.counts.suspended ? d.counts.running + ' tâche(s) en cours, ' + (d.counts.waiting + d.counts.suspended) + ' en attente.' : 'ACIP a tout terminé.' }}
+          <span class="muted">Dernière activité : {{ d.lastWorkerActivity ? (d.lastWorkerActivity | date: "d MMM 'à' HH:mm") : 'aucune' }}.</span></p>
+        @if (failures().length) {
+          <section class="card"><h2>À relancer</h2>
+            <ul class="rows">@for (t of failures(); track t['id']) {
+              <li class="row-flex" style="padding: 10px 0"><div class="grow"><span class="row-title">{{ label(t) }}</span><span class="row-sub">{{ t['last_error'] }}</span></div>
+                <button type="button" (click)="retry(t)">Relancer</button></li> }</ul>
+          </section>
+        }
+        @if (d.active.length) {
+          <section class="card"><h2>En ce moment</h2>
+            <ul class="rows">@for (g of groups(); track g.label) {
+              <li class="row-flex" style="padding: 10px 0"><span class="grow">{{ g.label }}</span>
+                @if (g.running) { <span class="pill info">{{ g.running }} en cours</span> }
+                @if (g.waiting) { <span class="pill">{{ g.waiting }} en attente</span> }</li> }</ul>
+          </section>
+        }
+        <details class="card"><summary class="row-title" style="cursor: pointer">Détails techniques</summary>
+          <h3>Durées sur 7 jours</h3>
+          <div class="table-wrap"><table class="grid-table">
+            <thead><tr><th>Tâche</th><th>Exécutions</th><th>Échecs</th><th>Durée moyenne</th><th>Jetons</th></tr></thead>
+            <tbody>@for (t of d.byType; track t['type']) { <tr><td>{{ label(t) }}</td><td>{{ t['runs'] }}</td><td>{{ t['failed'] }}</td><td>{{ seconds(t['avg_ms']) }}</td><td>{{ t['tokens'] }}</td></tr> }</tbody></table></div>
+          <h3>Dernières exécutions</h3>
+          <div class="table-wrap"><table class="grid-table">
+            <thead><tr><th>Fin</th><th>Tâche</th><th>Statut</th><th>Modèle</th><th>Durée</th><th>Erreur</th></tr></thead>
+            <tbody>@for (r of d.runs; track r['id']) { <tr><td>{{ r['finished_at'] | date: 'd MMM, HH:mm' }}</td><td>{{ label(r) }}</td><td>{{ r['status'] }}</td><td>{{ r['model'] }}</td><td>{{ seconds(r['duration_ms']) }}</td><td class="small">{{ r['error'] }}</td></tr> }</tbody></table></div>
+        </details>
+      </div>
     }
   `,
 })
 export class AgentsPage {
   private readonly api = inject(MonitoringApi)
   protected readonly data = signal<Monitoring | null>(null)
+  /** Une tâche annulée parce qu'une version plus récente la remplace n'est pas un échec. */
+  protected readonly failures = computed(() => this.data()?.dead.filter((t) => !/^Annul[ée]e/.test(String(t['last_error'] ?? ''))) ?? [])
+  /** Une ligne par type de tâche, celles en cours d'abord : la file peut en compter des dizaines. */
+  protected readonly groups = computed(() => {
+    const groups = new Map<string, { label: string; running: number; waiting: number }>()
+    for (const t of this.data()?.active ?? []) {
+      const label = this.label(t)
+      const group = groups.get(label) ?? { label, running: 0, waiting: 0 }
+      if (t['status'] === 'LEASED') group.running++
+      else group.waiting++
+      groups.set(label, group)
+    }
+    return [...groups.values()].sort((a, b) => b.running - a.running || b.waiting - a.waiting)
+  })
   protected readonly message = signal<{ kind: 'info' | 'error'; text: string } | null>(null)
 
   constructor() {
@@ -93,6 +86,10 @@ export class AgentsPage {
     } catch (error) {
       this.message.set({ kind: 'error', text: errorMessage(error) })
     }
+  }
+
+  protected label(t: Row): string {
+    return TASK_LABELS[String(t['type'])] ?? String(t['type'])
   }
 
   protected seconds(ms: string | number | null): string {

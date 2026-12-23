@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { firstValueFrom } from 'rxjs'
 
+import type { ContractKind } from './contracts'
+
 export type ApplicationStatus =
   | 'PENDING_APPROVAL'
   | 'ON_HOLD'
@@ -32,6 +34,7 @@ export type Application = {
   offerCompany: string | null
   offerUrl: string | null
   offerLocation: string | null
+  contract: ContractKind
   cvVersion: number | null
   atsPassed: number | null
   atsApplicable: number | null
@@ -48,6 +51,11 @@ export type Dashboard = Record<
   | 'internships'
   | 'apprenticeships'
   | 'jobs'
+  | 'permanent'
+  | 'fixedTerm'
+  | 'internshipsToValidate'
+  | 'apprenticeshipsToValidate'
+  | 'jobsToValidate'
   | 'relevant'
   | 'dossiers'
   | 'inProgress'
@@ -76,7 +84,7 @@ export const STATUS_LABELS: Record<ApplicationStatus, string> = {
   APPROVED: 'Approuvée, à envoyer',
   REJECTED: 'Refusée',
   CORRECTION_REQUESTED: 'Correction demandée',
-  EXPIRED: 'Délai écoulé',
+  EXPIRED: 'Expirée ou remplacée',
   SUBMITTED: 'Envoyée',
   REPLIED: 'Réponse reçue',
   INTERVIEW: 'Entretien',

@@ -1,183 +1,132 @@
-<header class="page-head">
-  <div>
-    <h1>Mon profil</h1>
-    <p class="muted">La source de tous tes CV et lettres. Les faits marqués « verrouillé » sont repris tels quels.</p>
-  </div>
-  <div class="head-actions">
-    @if (dirty()) {
-      <span class="unsaved">Modifications non enregistrées</span>
-    }
-    <button type="button" class="primary" [disabled]="!dirty() || saving()" (click)="save()">
-      {{ saving() ? 'Enregistrement…' : 'Enregistrer' }}
-    </button>
-  </div>
-</header>
+<div class="narrow">
+  <div class="page-head"><h1>Mon profil</h1></div>
 
-@if (message(); as m) {
-  <div class="notice" [class.error]="m.kind === 'error'" role="status">
-    <span>{{ m.text }}</span>
-    @if (m.conflict) {
-      <button type="button" class="link" (click)="loadAll()">Recharger le profil</button>
-    }
-    <button type="button" class="link" aria-label="Fermer" (click)="message.set(null)">×</button>
-  </div>
-}
+  @if (message(); as m) {
+    <div class="notice toast" [class.error]="m.kind === 'error'" role="status">
+      <span class="grow">{{ m.text }}</span>
+      @if (m.conflict) { <button type="button" class="link" (click)="loadAll()">Recharger le profil</button> }
+      <button type="button" class="link" (click)="message.set(null)">Fermer</button>
+    </div>
+  }
 
-@if (loading()) {
-  <p class="muted">Chargement…</p>
-} @else {
-  <div class="layout">
-    <aside class="side">
-      <section class="card">
-        <h2>Document de parcours</h2>
-        <p class="muted small">PDF, DOCX ou TXT, 10 Mo au plus. Le texte est lu sur ton PC, rien ne part sur Internet.</p>
-        <label class="upload">
-          <input type="file" accept=".pdf,.docx,.txt" [disabled]="uploading() !== null" (change)="upload('SOURCE', $event)" />
-          <span>{{ uploading() === 'SOURCE' ? 'Envoi…' : 'Téléverser une nouvelle version' }}</span>
-        </label>
-        <ul class="versions">
-          @for (doc of sources(); track doc.id) {
-            <li [class.active]="doc.active">
-              <div class="version-line">
-                <strong>v{{ doc.version }}</strong>
-                <a [href]="fileUrl(doc)" class="filename" [title]="doc.filename">{{ doc.filename }}</a>
-                @if (doc.active) {
-                  <span class="badge active-badge">active</span>
-                }
-              </div>
-              <div class="small muted">{{ doc.uploadedAt | date: 'dd/MM/yyyy HH:mm' }} · {{ size(doc.sizeBytes) }}</div>
-              @switch (doc.extractionStatus) {
-                @case ('PENDING') {
-                  <div class="status pending">Extraction en cours…</div>
-                }
-                @case ('DONE') {
-                  <div class="status done">Extraction prête</div>
-                }
-                @case ('FAILED') {
-                  <div class="status failed">{{ doc.extractionError }}</div>
-                }
-              }
-              <div class="row-actions">
-                @if (doc.extractionStatus === 'DONE') {
-                  <button type="button" class="link" (click)="openReview(doc)">Relire l'extraction</button>
-                }
-                @if (!doc.active) {
-                  <button type="button" class="link" (click)="activate(doc)">Rendre active</button>
-                }
-                <button type="button" class="link danger" (click)="remove(doc)">Supprimer</button>
-              </div>
-            </li>
-          } @empty {
-            <li class="muted">Aucun document pour l'instant.</li>
-          }
-        </ul>
-      </section>
+  @if (loading()) {
+    <p class="muted">Chargement…</p>
+  } @else {
+    <div class="tabbar" role="group" aria-label="Rubriques du profil">
+      @for (t of tabs; track t.id) {
+        <button type="button" [class.on]="tab() === t.id" [attr.aria-pressed]="tab() === t.id" (click)="tab.set(t.id)">{{ t.label }}</button>
+      }
+    </div>
 
-      <section class="card">
-        <h2>Photo</h2>
-        @if (activePhoto(); as photo) {
-          <img class="photo" [src]="fileUrl(photo)" alt="Photo de profil active" />
-        } @else {
-          <div class="photo placeholder">Pas de photo</div>
-        }
-        <label class="upload">
-          <input type="file" accept="image/jpeg,image/png" [disabled]="uploading() !== null" (change)="upload('PHOTO', $event)" />
-          <span>{{ uploading() === 'PHOTO' ? 'Envoi…' : 'Téléverser une photo' }}</span>
-        </label>
-        <ul class="versions">
-          @for (photo of photos(); track photo.id) {
-            <li [class.active]="photo.active">
-              <div class="version-line">
-                <strong>v{{ photo.version }}</strong>
-                <span class="small muted">{{ photo.uploadedAt | date: 'dd/MM/yyyy' }}</span>
-                @if (photo.active) {
-                  <span class="badge active-badge">active</span>
-                }
-              </div>
-              <div class="row-actions">
-                @if (!photo.active) {
-                  <button type="button" class="link" (click)="activate(photo)">Rendre active</button>
-                }
-                <button type="button" class="link danger" (click)="remove(photo)">Supprimer</button>
-              </div>
-            </li>
-          }
-        </ul>
-      </section>
-
-      <section class="card">
-        <h2>À compléter <span class="count">{{ todoCount() }}</span></h2>
-        @if (todoCount() === 0) {
-          <p class="muted small">Rien ne manque pour l'instant.</p>
-        }
-        <ul class="todo">
-          @for (check of checks(); track check.key) {
-            <li><span class="tag">{{ sectionLabel(check.section) }}</span> {{ check.message }}</li>
-          }
-          @for (q of openQuestions(); track q.id) {
-            <li>
-              <span class="tag">extraction</span> {{ q.question }}
-              <div class="row-actions">
-                <button type="button" class="link" (click)="setQuestion(q, 'DONE')">C'est fait</button>
-                <button type="button" class="link" (click)="setQuestion(q, 'DISMISSED')">Ignorer</button>
-              </div>
-            </li>
-          }
-        </ul>
-      </section>
-    </aside>
-
-    <main class="main">
-      @if (review(); as r) {
-        <section id="review" class="card review" tabindex="-1">
-          <div class="review-head">
-            <div>
-              <h2>Extraction du document v{{ r.document.version }}</h2>
-              <p class="muted small">
-                Reprends ce qui est juste. Rien de ce que tu as déjà saisi n'est écrasé : les éléments absents sont
-                ajoutés et les champs vides sont remplis.
-              </p>
-            </div>
-            <button type="button" class="link" aria-label="Fermer la relecture" (click)="review.set(null)">×</button>
-          </div>
-          @if (r.extraction.status === 'DONE') {
-            <div class="review-grid">
-              @for (section of reviewSections; track section) {
-                <div class="review-item">
-                  <span>{{ sectionLabels[section] }}</span>
-                  <span class="muted small">{{ draftCount(section) }} trouvé(s)</span>
-                  <button type="button" class="secondary small-btn" [disabled]="draftCount(section) === 0" (click)="take(section)">
-                    Reprendre
-                  </button>
-                </div>
-              }
-            </div>
-            <button type="button" class="primary" (click)="take('all')">Tout reprendre</button>
-            @if (r.extraction.questions.length) {
-              <p class="small muted">Questions ajoutées à « À compléter » : {{ r.extraction.questions.length }}</p>
+    <div class="stack">
+      @if (todoCount()) {
+        <details class="card" style="padding-block: 4px">
+          <summary class="row-title" style="padding: 12px 0; cursor: pointer">{{ todoCount() }} {{ todoCount() > 1 ? 'points' : 'point' }} à vérifier</summary>
+          <ul class="rows">
+            @for (check of checks(); track check.key) { <li class="row-flex" style="padding: 10px 0"><span class="grow">{{ check.message }}</span><span class="pill">{{ sectionLabel(check.section) }}</span></li> }
+            @for (q of openQuestions(); track q.id) {
+              <li class="row-flex wrap" style="padding: 10px 0"><span class="grow">{{ q.question }}</span>
+                <span class="actions small"><button type="button" class="link" (click)="setQuestion(q, 'DONE')">C'est fait</button><button type="button" class="link" (click)="setQuestion(q, 'DISMISSED')">Ignorer</button></span></li>
             }
+          </ul>
+        </details>
+      }
+
+      @if (review(); as r) {
+        <section id="review" class="card">
+          <h2>Ce qu'ACIP a lu dans ton document</h2>
+          @if (r.extraction.status === 'DONE') {
+            <p class="muted">Rien de ce que tu as saisi n'est écrasé : seuls les champs vides sont remplis.</p>
+            <div class="actions">
+              <button type="button" class="primary" (click)="take('all')">Tout reprendre</button>
+              <button type="button" class="link" (click)="review.set(null)">Fermer</button>
+            </div>
+            <details class="more" style="margin-top: 16px"><summary>Choisir rubrique par rubrique</summary>
+              <ul class="rows">
+                @for (section of reviewSections; track section) {
+                  @if (draftCount(section)) {
+                    <li class="row-flex" style="padding: 8px 0"><span class="grow">{{ sectionLabels[section] }} <span class="muted small">{{ draftCount(section) }} trouvé(s)</span></span>
+                      <button type="button" class="link" (click)="take(section)">Reprendre</button></li>
+                  }
+                }
+              </ul>
+            </details>
           } @else {
-            <p class="status failed">{{ r.extraction.error ?? 'Extraction pas encore terminée.' }}</p>
+            <p>{{ r.extraction.error ?? 'Lecture pas encore terminée.' }}</p>
+            <button type="button" class="link" (click)="review.set(null)">Fermer</button>
           }
         </section>
       }
 
-      <section class="card">
-        <h2>Identité</h2>
-        <app-field-editor [fields]="identityFields" [value]="$any(profile().identity)" (valueChange)="setSection('identity', $event)" />
-      </section>
-
-      <section class="card">
-        <h2>Recherche (stage, alternance ou emploi)</h2>
-        <app-field-editor [fields]="preferenceFields" [value]="$any(profile().preferences)" (valueChange)="setSection('preferences', $event)" />
-      </section>
-
-      @for (section of listSections; track section) {
-        <section class="card">
-          <h2>{{ listSpecs[section].title }} <span class="count">{{ listItems(section).length }}</span></h2>
-          <app-list-section [spec]="listSpecs[section]" [items]="listItems(section)" (itemsChange)="setSection(section, $event)" />
-        </section>
+      @switch (tab()) {
+        @case ('identite') {
+          <section class="card"><h2>Identité</h2>
+            <app-field-editor [fields]="identityFields" [value]="$any(profile().identity)" (valueChange)="setSection('identity', $event)" /></section>
+          <section class="card"><h2>Ce que tu cherches</h2>
+            <app-field-editor [fields]="preferenceFields" [value]="$any(profile().preferences)" (valueChange)="setSection('preferences', $event)" /></section>
+        }
+        @case ('documents') {
+          <section class="card">
+            <h2>Ton CV ou document de parcours</h2>
+            @for (doc of sources(); track doc.id) {
+              @if (doc.active) { <ng-container [ngTemplateOutlet]="docRow" [ngTemplateOutletContext]="{ $implicit: doc }" /> }
+            }
+            <label class="upload" style="margin-top: 10px"><input type="file" accept=".pdf,.docx,.txt" [disabled]="uploading() !== null" (change)="upload('SOURCE', $event)" />
+              <span>{{ uploading() === 'SOURCE' ? 'Envoi…' : sources().length ? 'Remplacer le document' : 'Ajouter un document' }}</span></label>
+            <p class="small muted" style="margin-top: 8px">PDF, Word ou texte, 10 Mo au plus.</p>
+            @if (oldSources().length) {
+              <details class="more"><summary>Anciennes versions ({{ oldSources().length }})</summary>
+                @for (doc of oldSources(); track doc.id) { <ng-container [ngTemplateOutlet]="docRow" [ngTemplateOutletContext]="{ $implicit: doc }" /> }</details>
+            }
+          </section>
+          <section class="card">
+            <h2>Photo</h2>
+            <div class="row-flex">
+              @if (activePhoto(); as photo) { <img class="photo" [src]="fileUrl(photo)" alt="Ta photo actuelle" /> } @else { <div class="photo">Pas de photo</div> }
+              <div class="actions">
+                <label class="upload"><input type="file" accept="image/jpeg,image/png" [disabled]="uploading() !== null" (change)="upload('PHOTO', $event)" />
+                  <span>{{ uploading() === 'PHOTO' ? 'Envoi…' : activePhoto() ? 'Changer la photo' : 'Ajouter une photo' }}</span></label>
+                @if (activePhoto(); as photo) { <button type="button" class="link danger" (click)="remove(photo)">Supprimer</button> }
+              </div>
+            </div>
+            @if (oldPhotos().length) {
+              <details class="more" style="margin-top: 16px"><summary>Anciennes photos ({{ oldPhotos().length }})</summary>
+                @for (photo of oldPhotos(); track photo.id) {
+                  <div class="row-flex" style="padding: 6px 0"><span class="grow">Ajoutée le {{ photo.uploadedAt | date: 'd MMM yyyy' }}</span>
+                    <button type="button" class="link" (click)="activate(photo)">Utiliser</button><button type="button" class="link danger" (click)="remove(photo)">Supprimer</button></div>
+                }</details>
+            }
+          </section>
+        }
+        @default {
+          @for (section of currentSections(); track section) {
+            <section class="card"><h2>{{ listSpecs[section].title }}</h2>
+              <app-list-section [spec]="listSpecs[section]" [items]="listItems(section)" (itemsChange)="setSection(section, $event)" /></section>
+          }
+        }
       }
-    </main>
+
+      @if (tab() !== 'documents') {
+        <p class="small muted">Les champs avec un cadenas sont repris tels quels dans tes CV. ACIP écrit le reste pour chaque offre.</p>
+      }
+    </div>
+
+    @if (dirty()) {
+      <div class="savebar" role="region" aria-label="Modifications non enregistrées">
+        <span class="grow">Modifications non enregistrées</span>
+        <button type="button" class="primary" [disabled]="saving()" (click)="save()">{{ saving() ? 'Enregistrement…' : 'Enregistrer' }}</button>
+      </div>
+    }
+  }
+</div>
+
+<ng-template #docRow let-doc>
+  <div class="row-flex wrap" style="padding: 8px 0">
+    <span class="grow"><a [href]="fileUrl(doc)">{{ doc.filename }}</a>
+      <span class="row-sub">Ajouté le {{ doc.uploadedAt | date: 'd MMM yyyy' }} · {{ size(doc.sizeBytes) }}
+        @if (doc.extractionStatus === 'PENDING') { · lecture en cours… } @if (doc.extractionStatus === 'FAILED') { · {{ doc.extractionError }} }</span></span>
+    @if (doc.extractionStatus === 'DONE') { <button type="button" class="link" (click)="openReview(doc)">Reprendre son contenu</button> }
+    @if (!doc.active) { <button type="button" class="link" (click)="activate(doc)">Utiliser</button> }
+    <button type="button" class="link danger" (click)="remove(doc)">Supprimer</button>
   </div>
-}
+</ng-template>

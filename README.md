@@ -14,17 +14,17 @@ de modèle.
 1. **Collecte** toutes les 2 heures : API La bonne alternance (Île-de-France, métiers de l'informatique), sites
    carrières des entreprises suivies (CAC 40 et ajouts) qui publient par Greenhouse, Lever ou SmartRecruiters,
    alertes e-mail lues en IMAP (lecture seule). Dédoublonnage, historique des passages. Sur les sites carrières, le
-   filtre garde les contrats (alternance, stage, CDI, CDD) du domaine informatique, réglable dans l'onglet Sources ;
+   filtre garde les contrats (alternance, stage, CDI, CDD) du domaine informatique, réglable dans Réglages → Sources d'offres ;
    le lieu se filtre avec « Lieux recherchés » de ton profil (vide : partout, accents et casse ignorés).
 2. **Analyse** de chaque offre (Crew « Job Intelligence ») : missions, exigences, mots-clés ATS pondérés. Les termes propres à
    l'employeur (directions, sites, programmes) sont mis à part : ils ne deviennent jamais des compétences du CV.
 3. **Correspondance** avec ton profil, par règles explicites (la proximité de sens n'est jamais une preuve), quatre
    scores et une priorité.
-4. **Dossier** pour les offres pertinentes, lancé par le pilote automatique : plan de candidature, CV, lettre
+4. **Dossier** lancé seul pour les offres qui respectent les règles de Réglages → CV automatiques (contrats, entreprises, périodes ; CAC 40 par défaut), à la demande pour les autres : plan de candidature, CV, lettre
    (Crews 2, 3 et 4), rendus en PDF et DOCX avec ou sans photo.
 5. **10 tests ATS** calculés par le code sur les fichiers rendus, puis **boucle d'optimisation** (Crew 6) : au plus
    3 cycles, arrêt à 10/10 ou sans progrès, meilleur cycle retenu. Rapport ATS téléchargeable.
-6. **Approbation** : notification, 35 minutes pour décider, rappel ; sans réponse rien n'est envoyé. Valider fige
+6. **Approbation** : notification, puis le dossier attend sans limite de temps (`ACIP_APPROVAL_WINDOW` pour fixer un délai) ; sans accord rien n'est envoyé. Valider fige
    les documents.
 7. **Soumission dans Chrome** (profil dédié) : remplissage, envoi, lecture de la confirmation. CAPTCHA, connexion,
    consentement ou champ inconnu rendent la main. LinkedIn, Indeed et Glassdoor sont refusés par défaut ;
@@ -115,7 +115,7 @@ Chaîne complète réelle sur une offre anonymisée (collecte manuelle, dossier 
 ## Ce qui reste
 
 - Ollama peut tourner sur une VM distante (voir [docs/vm-ollama.md](docs/vm-ollama.md)) : ACIP la joint par un tunnel
-  SSH (`OLLAMA_URL`, `OLLAMA_REMOTE_MEMORY_GB`), qui n'est pas relancé tout seul s'il tombe.
+  SSH (`OLLAMA_URL`, `OLLAMA_REMOTE_MEMORY_GB`), ouvert par `scripts\start-acip.ps1` et rouvert seul s'il tombe.
 - Créer la clé La bonne alternance et les accès IMAP/SMTP : le code est testé sur des réponses au format publié et
   des e-mails d'exemple, pas encore sur tes comptes.
 - Renseigner, entreprise par entreprise, l'ATS de celles qui publient par Greenhouse, Lever ou SmartRecruiters.

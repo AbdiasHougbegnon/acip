@@ -16,7 +16,7 @@ type Value = Record<string, unknown>
           <span class="field-label">
             {{ field.label }}
             @if (field.locked) {
-              <span class="lock" title="Fait verrouillé : repris tel quel dans tes CV, jamais réécrit par un agent">verrouillé</span>
+              <svg class="lock" viewBox="0 0 16 16" fill="currentColor" role="img" aria-label="Repris tel quel dans tes CV"><title>Repris tel quel dans tes CV</title><path d="M8 1a3.5 3.5 0 0 0-3.5 3.5V7H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-.5V4.5A3.5 3.5 0 0 0 8 1m-2 3.500a2 2 0 1 1 4 0V7H6z" /></svg>
             }
           </span>
           @switch (field.type) {

@@ -17,10 +17,10 @@ type Item = Record<string, unknown>
         <details class="item" [open]="!item['id']">
           <summary>
             <span class="item-title">{{ spec().itemLabel(item) }}</span>
-            <span class="badge" [class]="'badge origin-' + originType(item)">{{ originLabel(item) }}</span>
+            @if (fromAgent(item)) { <span class="pill warn">ajouté par ACIP</span> }
           </summary>
-          <app-field-editor [fields]="spec().fields" [value]="item" (valueChange)="update(i, $event)" />
-          <div class="item-actions">
+          <div class="item-body">
+            <app-field-editor [fields]="spec().fields" [value]="item" (valueChange)="update(i, $event)" />
             <button type="button" class="link danger" (click)="remove(i)">Supprimer</button>
           </div>
         </details>
@@ -28,7 +28,7 @@ type Item = Record<string, unknown>
         <p class="muted">Rien pour l'instant.</p>
       }
     </div>
-    <button type="button" class="secondary" (click)="add()">+ {{ spec().addLabel }}</button>
+    <button type="button" (click)="add()">{{ spec().addLabel }}</button>
   `,
 })
 export class ListSection {
@@ -36,19 +36,8 @@ export class ListSection {
   readonly items = input.required<Item[]>()
   readonly itemsChange = output<Item[]>()
 
-  protected originType(item: Item): string {
-    return (item['origin'] as Origin | undefined)?.type ?? 'USER'
-  }
-
-  protected originLabel(item: Item): string {
-    switch (this.originType(item)) {
-      case 'DOCUMENT':
-        return 'extrait du document'
-      case 'AGENT':
-        return 'ajouté par un agent'
-      default:
-        return 'saisi'
-    }
+  protected fromAgent(item: Item): boolean {
+    return (item['origin'] as Origin | undefined)?.type === 'AGENT'
   }
 
   protected update(index: number, value: Item): void {

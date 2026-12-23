@@ -1,63 +1,86 @@
-import { DatePipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 import { RouterLink } from '@angular/router'
 
-import { ApplicationsApi, type AppNotification, type Dashboard } from '../core/applications-api'
+import { ApplicationsApi, type Application, type Dashboard } from '../core/applications-api'
+import { offline } from '../core/connection'
+import { CONTRACT_LABELS } from '../core/contracts'
 import { errorMessage } from '../core/profile-api'
 
 const POLL_MS = 15000
+const SHOWN = 5
 
-/** Tableau de bord : compteurs réels et dernières notifications, actualisés toutes les 15 s. */
+type Figure = { key: keyof Dashboard; one: string; many: string; link: string; params?: Record<string, string> }
+
+/** Accueil : d'abord ce qui attend une décision, puis les offres par contrat et le suivi. */
 @Component({
   selector: 'app-dashboard-page',
-  imports: [DatePipe, RouterLink],
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h1>Tableau de bord</h1>
-    @if (error(); as e) { <div class="notice error">{{ e }}</div> }
-    @if (counts(); as c) {
-      <section class="card">
-        <div class="tiles">
-          @for (t of tiles; track t.key) {
-            <a class="tile" [routerLink]="t.link"><b>{{ c[t.key] }}</b><span>{{ t.label }}</span></a>
-          }
-        </div>
-        <p class="small muted">Compteurs lus directement dans la base. File IA : {{ c.aiQueue }} tâche(s) en attente ou en cours.</p>
-      </section>
-    }
-    <section class="card">
-      <h2>Notifications @if (notifications().length) { <button type="button" class="link" (click)="readAll()">Tout marquer comme lu</button> }</h2>
-      @if (!emailEnabled()) { <p class="small muted">E-mail non configuré : les notifications restent dans l'appli (voir le README, section SMTP).</p> }
-      @for (n of notifications(); track n.id) {
-        <div class="notif" [class.unread]="!n.readAt">
-          <b>{{ n.title }}</b> <span class="small muted">{{ n.createdAt | date: 'short' }}</span>
-          <div class="small">{{ n.body }}</div>
-          @if (n.link) { <a class="small" [routerLink]="n.link.split('?')[0]">Ouvrir</a> }
-        </div>
-      } @empty {
-        <p class="muted">Aucune notification.</p>
+    <div class="narrow stack">
+      @if (error() && !offline()) { <div class="notice error" role="alert">{{ error() }}</div> }
+      @if (!counts() && !error() && !offline()) { <p class="muted">Chargement…</p> }
+      @if (counts(); as c) {
+        <h1>{{ headline() }}</h1>
+        @if (waiting().length) {
+          <section class="card">
+            <ul class="rows">
+              @for (a of waiting().slice(0, max); track a.id) {
+                <li><a class="row row-flex" routerLink="/candidatures" [queryParams]="{ dossier: a.id }">
+                  <span class="grow"><span class="row-title">{{ a.offerTitle ?? 'Offre sans titre' }}</span><span class="row-sub">{{ a.offerCompany ?? 'Entreprise non précisée' }}</span></span>
+                  <span class="pill">{{ labels[a.contract] }}</span>
+                </a></li>
+              }
+            </ul>
+            <p class="actions" style="margin-top: 14px"><a class="primary" routerLink="/candidatures">{{ waiting().length > max ? 'Voir les ' + waiting().length + ' dossiers' : 'Relire et valider' }}</a></p>
+          </section>
+        } @else {
+          <section class="card empty">
+            <p>ACIP te préviendra dès qu'un CV et une lettre seront prêts.</p>
+            <a routerLink="/reglages/automatique">Choisir les offres à préparer</a>
+          </section>
+        }
+        @if (c.inProgress) { <p class="muted">ACIP prépare {{ c.inProgress }} {{ c.inProgress > 1 ? 'autres dossiers' : 'autre dossier' }} en ce moment.</p> }
+        <section class="card">
+          <h2>Offres</h2>
+          <div class="figures">
+            @for (f of offers; track f.key) { <a [routerLink]="f.link" [queryParams]="f.params"><b>{{ c[f.key] }}</b> {{ c[f.key] > 1 ? f.many : f.one }}</a> }
+          </div>
+        </section>
+        <section class="card">
+          <h2>Suivi</h2>
+          <div class="figures">
+            @for (f of followUp; track f.key) { <a [routerLink]="f.link" [queryParams]="f.params"><b>{{ c[f.key] }}</b> {{ c[f.key] > 1 ? f.many : f.one }}</a> }
+          </div>
+        </section>
       }
-    </section>
+    </div>
   `,
 })
 export class DashboardPage {
   private readonly api = inject(ApplicationsApi)
+  protected readonly max = SHOWN
+  protected readonly labels = CONTRACT_LABELS
   protected readonly counts = signal<Dashboard | null>(null)
-  protected readonly notifications = signal<AppNotification[]>([])
-  protected readonly emailEnabled = signal(true)
+  protected readonly waiting = signal<Application[]>([])
   protected readonly error = signal<string | null>(null)
-  protected readonly tiles: { key: keyof Dashboard; label: string; link: string }[] = [
-    { key: 'offers', label: 'offres détectées', link: '/offres' },
-    { key: 'internships', label: 'stages', link: '/offres' },
-    { key: 'apprenticeships', label: 'alternances', link: '/offres' },
-    { key: 'jobs', label: 'emplois', link: '/offres' },
-    { key: 'relevant', label: 'offres pertinentes', link: '/offres' },
-    { key: 'dossiers', label: 'dossiers générés', link: '/offres' },
-    { key: 'pendingApprovals', label: 'validations en attente', link: '/candidatures' },
-    { key: 'submitted', label: 'candidatures envoyées', link: '/candidatures' },
-    { key: 'responses', label: 'réponses reçues', link: '/candidatures' },
-    { key: 'interviews', label: 'entretiens', link: '/candidatures' },
+  protected readonly headline = computed(() => {
+    const n = this.waiting().length
+    return n === 0 ? "Rien à valider pour l'instant" : n === 1 ? "1 dossier t'attend" : `${n} dossiers t'attendent`
+  })
+  protected readonly offers: Figure[] = [
+    { key: 'internships', one: 'stage', many: 'stages', link: '/offres', params: { contrat: 'STAGE' } },
+    { key: 'apprenticeships', one: 'alternance', many: 'alternances', link: '/offres', params: { contrat: 'ALTERNANCE' } },
+    { key: 'jobs', one: 'emploi', many: 'emplois', link: '/offres', params: { contrat: 'EMPLOI' } },
+    { key: 'permanent', one: 'en CDI', many: 'en CDI', link: '/offres', params: { contrat: 'CDI' } },
   ]
+  protected readonly followUp: Figure[] = [
+    { key: 'submitted', one: 'candidature envoyée', many: 'candidatures envoyées', link: '/candidatures', params: { statut: 'ENVOYEES' } },
+    { key: 'responses', one: 'réponse', many: 'réponses', link: '/candidatures', params: { statut: 'ENVOYEES' } },
+    { key: 'interviews', one: 'entretien', many: 'entretiens', link: '/candidatures', params: { statut: 'ENVOYEES' } },
+  ]
+
+  protected readonly offline = offline
 
   constructor() {
     void this.load()
@@ -67,22 +90,12 @@ export class DashboardPage {
 
   private async load(): Promise<void> {
     try {
-      const [counts, notifications, summary] = await Promise.all([
-        this.api.dashboard(),
-        this.api.notifications(),
-        this.api.notificationSummary(),
-      ])
+      const [counts, applications] = await Promise.all([this.api.dashboard(), this.api.list()])
+      this.waiting.set(applications.filter((a) => a.status === 'PENDING_APPROVAL' || a.status === 'ON_HOLD'))
       this.counts.set(counts)
-      this.notifications.set(notifications)
-      this.emailEnabled.set(summary.email)
       this.error.set(null)
     } catch (error) {
       this.error.set(errorMessage(error))
     }
-  }
-
-  protected async readAll(): Promise<void> {
-    await this.api.readAll()
-    await this.load()
   }
 }

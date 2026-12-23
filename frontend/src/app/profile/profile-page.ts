@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
-import { DatePipe } from '@angular/common'
+import { DatePipe, NgTemplateOutlet } from '@angular/common'
 
 import { IDENTITY_FIELDS, LIST_SPECS, PREFERENCE_FIELDS } from '../core/fields'
 import { mergeAll, mergeSection } from '../core/merge'
@@ -22,6 +22,13 @@ import { ListSection } from './list-section'
 
 const POLL_MS = 5000
 
+type Tab = 'identite' | 'parcours' | 'competences' | 'documents'
+
+const TAB_SECTIONS: Partial<Record<Tab, ListSectionKey[]>> = {
+  parcours: ['experiences', 'education', 'certifications', 'projects'],
+  competences: ['skills', 'languages'],
+}
+
 const SECTION_LABELS: Record<Section, string> = {
   identity: 'Identité',
   preferences: 'Recherche',
@@ -33,9 +40,11 @@ const SECTION_LABELS: Record<Section, string> = {
   languages: 'Langues',
 }
 
+/** Profil en quatre rubriques. L'enregistrement reste sous les yeux, et on ne quitte pas la page sans prévenir. */
 @Component({
   selector: 'app-profile-page',
-  imports: [FieldEditor, ListSection, DatePipe],
+  host: { '(window:beforeunload)': 'warnBeforeUnload($event)' },
+  imports: [FieldEditor, ListSection, DatePipe, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './profile-page.html',
 })
@@ -45,7 +54,14 @@ export class ProfilePage {
   protected readonly identityFields = IDENTITY_FIELDS
   protected readonly preferenceFields = PREFERENCE_FIELDS
   protected readonly listSpecs = LIST_SPECS
-  protected readonly listSections = LIST_SECTIONS
+  protected readonly tabs: { id: Tab; label: string }[] = [
+    { id: 'identite', label: 'Identité' },
+    { id: 'parcours', label: 'Parcours' },
+    { id: 'competences', label: 'Compétences' },
+    { id: 'documents', label: 'Documents' },
+  ]
+  protected readonly tab = signal<Tab>('identite')
+  protected readonly currentSections = computed(() => TAB_SECTIONS[this.tab()] ?? [])
   protected readonly sectionLabels = SECTION_LABELS
   protected readonly reviewSections: Section[] = ['identity', 'preferences', ...LIST_SECTIONS]
 
@@ -64,8 +80,13 @@ export class ProfilePage {
 
   protected readonly review = signal<{ document: ProfileDocument; extraction: Extraction } | null>(null)
 
+  protected readonly oldSources = computed(() => this.sources().filter((d) => !d.active))
+  protected readonly oldPhotos = computed(() => this.photos().filter((d) => !d.active))
   protected readonly activePhoto = computed(() => this.photos().find((p) => p.active) ?? null)
-  protected readonly openQuestions = computed(() => this.questions().filter((q) => q.status === 'OPEN'))
+  /** ACIP rédige seul missions, outils et titres : seuls les doutes sur ce qu'il a lu dans le document sont montrés. */
+  protected readonly openQuestions = computed(() =>
+    this.questions().filter((q) => q.status === 'OPEN' && /n'apparaît pas tel quel|document est long/.test(q.question)),
+  )
   protected readonly todoCount = computed(() => this.checks().length + this.openQuestions().length)
 
   private poll: ReturnType<typeof setInterval> | null = null
@@ -73,6 +94,15 @@ export class ProfilePage {
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stopPolling())
     void this.loadAll()
+  }
+
+  /** Appelée par le routeur avant de quitter la page. */
+  canLeave(): boolean {
+    return !this.dirty() || confirm('Tes modifications ne sont pas enregistrées. Quitter quand même ?')
+  }
+
+  protected warnBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.dirty()) event.preventDefault()
   }
 
   // --- Chargement ---
@@ -171,7 +201,7 @@ export class ProfilePage {
       this.message.set({
         kind: 'ok',
         text: kind === 'SOURCE'
-          ? "Document reçu. L'extraction tourne sur ton PC : compte quelques minutes."
+          ? 'Document reçu. Sa lecture prend quelques minutes.'
           : 'Photo enregistrée.',
       })
     } catch (error) {
@@ -245,7 +275,7 @@ export class ProfilePage {
     this.dirty.set(true)
     this.message.set({
       kind: 'ok',
-      text: `${report.added} élément(s) ajouté(s), ${report.filled} champ(s) rempli(s). Rien de ce que tu avais saisi n'a été écrasé. Relis puis enregistre.`,
+      text: `${report.added} élément(s) ajouté(s), ${report.filled} champ(s) rempli(s). Relis, puis enregistre.`,
     })
   }
 

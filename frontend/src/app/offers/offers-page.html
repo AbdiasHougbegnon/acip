@@ -1,345 +1,227 @@
-<header class="page-head">
-  <div>
-    <h1>Offres</h1>
-    <p class="muted">Importe une offre : la Crew « Job Intelligence » en tire les exigences et les mots-clés ATS, sur ton PC.</p>
-  </div>
-</header>
+<div class="page-head">
+  <h1>Offres</h1>
+  <button type="button" class="primary" [attr.aria-expanded]="adding()" (click)="adding.set(!adding())">{{ adding() ? 'Fermer' : 'Ajouter une offre' }}</button>
+</div>
 
 @if (message(); as m) {
-  <div class="notice" [class.error]="m.kind === 'error'" role="status">
-    <span>{{ m.text }}</span>
-    <button type="button" class="link" aria-label="Fermer" (click)="message.set(null)">×</button>
-  </div>
+  <div class="notice toast" [class.error]="m.kind === 'error'" role="status"><span class="grow">{{ m.text }}</span><button type="button" class="link" (click)="message.set(null)">Fermer</button></div>
 }
 
-<div class="layout">
-  <aside class="side">
-    <section class="card">
-      <h2>Importer une offre</h2>
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" [class.on]="mode() === 'text'" [attr.aria-selected]="mode() === 'text'" (click)="mode.set('text')">Texte</button>
-        <button type="button" role="tab" [class.on]="mode() === 'url'" [attr.aria-selected]="mode() === 'url'" (click)="mode.set('url')">Adresse</button>
-        <button type="button" role="tab" [class.on]="mode() === 'file'" [attr.aria-selected]="mode() === 'file'" (click)="mode.set('file')">Fichier</button>
-      </div>
-      @switch (mode()) {
-        @case ('text') {
-          <textarea class="offer-input" rows="9" aria-label="Texte de l'offre" placeholder="Colle ici le texte complet de l'annonce"
-                    [value]="text()" (input)="text.set($any($event.target).value)"></textarea>
-          <button type="button" class="primary" [disabled]="busy() || text().trim().length === 0" (click)="submit()">
-            {{ busy() ? 'Import…' : 'Analyser cette offre' }}
-          </button>
-        }
-        @case ('url') {
-          <input type="text" class="offer-input" aria-label="Adresse de l'offre" placeholder="https://carrieres.exemple.fr/offres/…"
-                 [value]="url()" (input)="url.set($any($event.target).value)" />
-          <p class="small muted">Site carrières, La Bonne Alternance, France Travail… LinkedIn, Indeed et Glassdoor : activer ACIP_ALLOW_RESTRICTED_SITES dans .env ; sinon, colle le texte de l'offre.</p>
-          <button type="button" class="primary" [disabled]="busy() || url().trim().length === 0" (click)="submit()">
-            {{ busy() ? 'Lecture de la page…' : 'Lire et analyser' }}
-          </button>
-        }
-        @case ('file') {
-          <label class="upload">
-            <input type="file" accept=".pdf,.docx,.txt" [disabled]="busy()" (change)="upload($event)" />
-            <span>{{ busy() ? 'Envoi…' : 'Choisir un PDF, DOCX ou TXT' }}</span>
-          </label>
-        }
-      }
-    </section>
+@if (adding()) {
+  <section class="card" style="margin-bottom: 20px">
+    <label class="field">Colle le lien de l'annonce, ou son texte complet
+      <textarea [rows]="pasted().includes('\n') ? 9 : 3" placeholder="https://… ou le texte de l'offre" [value]="pasted()" (input)="pasted.set($any($event.target).value)"></textarea>
+    </label>
+    <p class="actions" style="margin-top: 12px">
+      <button type="button" class="primary" [disabled]="busy() || !pasted().trim()" (click)="submit()">{{ busy() ? 'Lecture…' : 'Analyser cette offre' }}</button>
+      <label class="upload"><input type="file" accept=".pdf,.docx,.txt" [disabled]="busy()" (change)="upload($event)" /><span>Importer un fichier</span></label>
+      <span class="small muted">Si un site bloque la lecture du lien, colle le texte.</span>
+    </p>
+  </section>
+}
 
-    <section class="card">
-      <h2>Mes offres <span class="count">{{ offers().length }}</span></h2>
-      <ul class="versions">
-        @for (offer of offers(); track offer.id) {
-          <li [class.active]="selected()?.offer?.id === offer.id">
-            <button type="button" class="offer-link" (click)="open(offer)">{{ label(offer) }}</button>
-            <div class="small muted">{{ offer.company ?? '—' }} · {{ offer.location ?? '—' }}</div>
-            <div class="small muted">{{ offer.createdAt | date: 'dd/MM/yyyy HH:mm' }}</div>
-            @if (offer.fit !== null) {
-              <div class="offer-score"><span [class]="scoreClass(offer.fit)">{{ offer.fit }}</span>
-                <span class="badge" [class]="'badge prio-' + offer.priority">priorité {{ offer.priority?.toLowerCase() }}</span></div>
-            } @else if (offer.matchStatus === 'COMPUTING') {
-              <div class="status pending">Comparaison avec ton profil…</div>
-            }
-            @switch (offer.status) {
-              @case ('ANALYZING') { <div class="status pending">Analyse en cours…</div> }
-              @case ('FAILED') { <div class="status failed">{{ offer.analysisError }}</div> }
-            }
+<div class="split" [class.has-selection]="chosen()">
+  <section class="stack">
+    <input type="search" aria-label="Rechercher une offre" placeholder="Poste, entreprise ou ville" [value]="query()" (input)="query.set($any($event.target).value)" />
+    <app-contract-filter [value]="contrat()" [contracts]="matchingContracts()" (valueChange)="setContract($event)" />
+    <div class="card split-list">
+      <ul class="rows">
+        @for (o of filtered(); track o.id) {
+          <li>
+            <button type="button" class="row" [class.on]="o.id === currentId()" [attr.aria-current]="o.id === currentId() ? 'true' : null" (click)="select(o.id)">
+              <span class="row-title">{{ label(o) }}</span>
+              <span class="row-sub">{{ o.company ?? 'Entreprise non précisée' }}@if (o.location) { · {{ o.location }}}</span>
+              <span class="row-meta">
+                <span class="pill">{{ contractLabels[o.contract] }}</span>
+                @if (o.status === 'ANALYZING') { <span>Analyse en cours</span> }
+                @if (o.status === 'FAILED') { <span class="pill bad">Analyse échouée</span> }
+                @if (o.priority === 'HAUTE' || o.priority === 'MOYENNE') { <span class="pill ok">Proche de ton profil</span> }
+                <span>{{ o.createdAt | date: 'd MMM' }}</span>
+              </span>
+            </button>
           </li>
         } @empty {
-          <li class="muted">Aucune offre pour l'instant.</li>
+          <li class="empty">{{ !loaded() ? 'Chargement…' : query() || contrat() ? 'Aucune offre ne correspond.' : 'Aucune offre. Ajoute un lien pour commencer.' }}</li>
         }
       </ul>
-    </section>
-  </aside>
+    </div>
+  </section>
 
-  <main class="main">
+  <section class="split-detail">
     @if (selected(); as d) {
-      <section id="offer-detail" class="card" tabindex="-1">
-        <div class="review-head">
-          <div>
-            <h2>{{ d.analysis?.title ?? d.offer.title ?? 'Offre' }}</h2>
-            <p class="muted small">
-              {{ d.analysis?.company ?? '—' }} · {{ d.analysis?.location ?? '—' }}
-              @if (d.offer.url) { · <a [href]="d.offer.url" target="_blank" rel="noopener noreferrer">annonce d'origine</a> }
-            </p>
+      <button type="button" class="link back" (click)="select(null)">← Retour à la liste</button>
+      <article class="card">
+        <header class="detail-head">
+          <h2>{{ d.analysis?.title ?? d.offer.title ?? 'Offre sans titre' }}</h2>
+          <p class="muted">{{ d.analysis?.company ?? d.offer.company ?? 'Entreprise non précisée' }}@if (d.analysis?.location ?? d.offer.location; as place) { · {{ place }}} · {{ contractLabels[d.offer.contract] }}</p>
+          <div class="actions">
+            @if (d.offer.status === 'ANALYZED') {
+              @if (writing()) {
+                <span class="pill info">{{ cvStatusLabel(writing()!) }}</span>
+              } @else if (realCvs().length) {
+                <a class="primary" routerLink="/candidatures" [queryParams]="{ statut: 'TOUTES', offre: d.offer.id }">Relire le dossier</a>
+              } @else {
+                <button type="button" class="primary" [disabled]="cvBusy() || d.match?.status !== 'DONE'" (click)="generateCv()">Préparer le CV et la lettre</button>
+              }
+            }
+            @if (d.offer.url) { <a [href]="d.offer.url" target="_blank" rel="noopener noreferrer">Annonce d'origine</a> }
+            <details class="menu">
+              <summary>Plus</summary>
+              <div>
+                @if (realCvs().length) { <button type="button" [disabled]="cvBusy() || !!writing()" (click)="generateCv()">Écrire une nouvelle version</button> }
+                <button type="button" (click)="reanalyze(d.offer)">Relancer l'analyse</button>
+                <button type="button" [disabled]="cvBusy() || d.offer.status !== 'ANALYZED'" (click)="generateCv(true)">Simuler avec un profil fictif</button>
+                <button type="button" class="danger" (click)="remove(d.offer)">Supprimer l'offre</button>
+              </div>
+            </details>
           </div>
-          <div class="row-actions">
-            <button type="button" class="link" (click)="reanalyze(d.offer)">Relancer l'analyse</button>
-            <button type="button" class="link danger" (click)="remove(d.offer)">Supprimer</button>
-          </div>
-        </div>
+        </header>
 
-        @if (d.offer.status === 'ANALYZING') {
-          <p class="status pending">Analyse en cours sur ton PC… La page se met à jour seule.</p>
-        } @else if (d.offer.status === 'FAILED') {
-          <p class="status failed">{{ d.offer.analysisError }}</p>
-        }
+        @if (d.offer.status === 'ANALYZING') { <div class="notice">Analyse en cours. La page se met à jour seule.</div> }
+        @if (d.offer.status === 'FAILED') { <div class="notice error">{{ d.offer.analysisError }}</div> }
 
         @if (d.analysis; as a) {
-          <dl class="facts">
-            <div><dt>Contrat</dt><dd>{{ a.contractType ?? '—' }}</dd></div>
-            <div><dt>Rythme</dt><dd>{{ a.rhythm ?? '—' }}</dd></div>
-            <div><dt>Début</dt><dd>{{ a.startDate ?? '—' }}</dd></div>
-            <div><dt>Durée</dt><dd>{{ a.durationMonths ? a.durationMonths + ' mois' : '—' }}</dd></div>
-            <div><dt>Niveau demandé</dt><dd>{{ a.educationLevel ?? '—' }}</dd></div>
-            <div><dt>Télétravail</dt><dd>{{ a.remote ?? '—' }}</dd></div>
-          </dl>
-          @if (a.profileSummary) { <p>{{ a.profileSummary }}</p> }
-
-          @if (d.match; as mt) {
-            <section class="match">
-              <h3>Correspondance avec ton profil</h3>
-              @switch (mt.status) {
-                @case ('NO_PROFILE') { <p class="muted">{{ mt.error }}</p> }
-                @case ('FAILED') { <p class="status failed">{{ mt.error }}</p> }
-                @case ('COMPUTING') {
-                  <p class="status pending">{{ mt.stale ? 'Ton profil a changé : nouveau calcul en cours…' : 'Calcul en cours…' }}</p>
-                }
-              }
-              @if (mt.result; as r) {
-                <div class="scores" [class.stale]="mt.stale">
-                  <div class="score-card main"><span [class]="scoreClass(r.scores.fit)">{{ r.scores.fit ?? '—' }}</span><small>adéquation globale</small></div>
-                  <div class="score-card"><span [class]="scoreClass(r.scores.requirementCoverage)">{{ r.scores.requirementCoverage ?? '—' }}</span><small>exigences couvertes</small></div>
-                  <div class="score-card"><span [class]="scoreClass(r.scores.keywordCoverage)">{{ r.scores.keywordCoverage ?? '—' }}</span><small>mots-clés présents</small></div>
-                  <div class="score-card"><span [class]="scoreClass(r.scores.conditions)">{{ r.scores.conditions ?? '—' }}</span><small>conditions</small></div>
-                  <div class="score-card"><span class="badge" [class]="'badge prio-' + r.priority">priorité {{ r.priority.toLowerCase() }}</span>
-                    <small>
-                      @for (lv of levels; track lv) { {{ levelLabels[lv] }} {{ r.scores.levels[lv] }}@if (!$last) { · } }
-                    </small></div>
-                </div>
-                <p class="small muted">Scores calculés par le code à partir du tableau ci-dessous : adéquation = {{ r.scores.weights['requirements'] * 100 }} % exigences + {{ r.scores.weights['keywords'] * 100 }} % mots-clés + {{ r.scores.weights['conditions'] * 100 }} % conditions. Une proximité de sens n'est jamais comptée comme une compétence acquise.</p>
-                @if (r.blocking.length) {
-                  <div class="notice error"><span><b>Points bloquants :</b> {{ r.blocking.join(' · ') }}</span></div>
-                }
-                @if (r.toAdd.length) {
-                  <div class="notice warn-notice"><span><b>Compétences de l'offre absentes de ton profil</b> ({{ r.toAdd.length }}) :
-                    {{ r.toAdd.join(' · ') }}. La rédaction pourra les ajouter au CV, marquées « ajoutée au CV » et à confirmer :
-                    elles passeront en tête des prérequis à réviser avant l'entretien.</span></div>
-                }
-                @if (r.conditions.length) {
-                  <table class="grid-table">
-                    <thead><tr><th>Condition</th><th>Offre</th><th>Ton profil</th><th></th></tr></thead>
-                    <tbody>
-                      @for (c of r.conditions; track c.key) {
-                        <tr><td>{{ c.label }}</td><td>{{ c.offer ?? '—' }}</td><td>{{ c.profile ?? '—' }}</td>
-                          <td><span class="lvl" [class]="'lvl cond-' + c.status">{{ conditionLabels[c.status] }}</span></td></tr>
-                      }
-                    </tbody>
-                  </table>
-                }
-                <h3>Exigence par exigence</h3>
-                <table class="grid-table">
-                  <thead><tr><th>Exigence</th><th>Niveau</th><th>Preuve dans ton profil</th></tr></thead>
-                  <tbody>
-                    @for (m of r.matrix; track m.requirement) {
-                      <tr>
-                        <td>{{ m.requirement }}@if (m.mandatory) {<span class="req" title="obligatoire">*</span>}</td>
-                        <td><span class="lvl" [class]="'lvl lvl-' + m.level">{{ levelLabels[m.level] }}</span>
-                          @if (m.method === 'sens') { <span class="small muted">({{ m.similarity }})</span> }</td>
-                        <td class="small">
-                          @for (e of m.evidence; track $index) { <div>{{ e.label }}@if (e.text && m.method === 'sens') { — « {{ e.text }} »}</div> }
-                          @if (m.found.length && m.method === 'termes') { <div class="muted">termes : {{ m.found.join(', ') }}</div> }
-                        </td>
-                      </tr>
-                    }
-                  </tbody>
-                </table>
-                @if (r.summary.missingKeywords.length) {
-                  <p class="small"><b>Mots-clés de l'offre absents de ton profil :</b> {{ r.summary.missingKeywords.join(', ') }}</p>
-                }
-              }
-            </section>
-          }
-
-          <section class="match">
-            <div class="review-head">
-              <h3>CV pour cette offre</h3>
-              <button type="button" class="primary" [disabled]="cvBusy() || d.match?.status !== 'DONE'" (click)="generateCv()">
-                {{ cvs().length ? 'Générer une nouvelle version' : 'Générer le CV' }}
-              </button>
-              <button type="button" [disabled]="cvBusy() || d.offer.status !== 'ANALYZED'" (click)="generateCv(true)"
-                title="Mode laboratoire : profil entièrement fictif, pour étudier les tests ATS. Jamais envoyé.">Simulation (profil fictif)</button>
-            </div>
-            @if (d.match?.status !== 'DONE') { <p class="small muted">Disponible quand la comparaison avec ton profil est terminée.</p> }
-            @if (cvs().length) {
-              <div class="tabs">
-                @for (v of cvs(); track v.id) {
-                  <button type="button" [class.on]="cvSelected()?.id === v.id" (click)="cvSelected.set(v)">
-                    v{{ v.version }}@if (v.lab) { · simulation } · {{ cvStatusLabel(v) }}
-                  </button>
-                }
-              </div>
-            }
-            @if (cvSelected(); as cv) {
-              @if (cv.lab) { <div class="notice warn-notice"><span><b>Simulation :</b> profil entièrement fictif construit pour cette offre. Sert à comparer les scores ATS ; ce dossier ne peut pas être envoyé.</span></div> }
-              @switch (cv.status) {
-                @case ('GENERATING') { <p class="status pending">Les agents rédigent le CV sur ton PC… La page se met à jour seule.</p> }
-                @case ('EVALUATING') { <p class="status pending">Tests ATS du cycle {{ cv.cycle }} sur le PDF et le DOCX rendus…</p> }
-                @case ('OPTIMIZING') { <p class="status pending">L'optimiseur corrige ce qui a échoué (cycle {{ cv.cycle + 1 }} sur 3 au plus)…</p> }
-                @case ('FAILED') { <p class="status failed">{{ cv.error }}</p> }
-              }
-              @if (cv.cv; as c) {
-                @if (cvBlocking().length) {
-                  <div class="notice error"><span><b>CV bloqué : un fait ne correspond pas à ton profil.</b>
-                    @for (k of cvBlocking(); track $index) { <br />{{ k.where }} — {{ k.message }} }</span></div>
-                }
-                @if (c.added.length) {
-                  <div class="notice warn-notice"><span><b>Ajouté au CV — à confirmer ({{ c.added.length }})</b>
-                    @for (item of c.added; track $index) { <br />{{ item.kind === 'COMPETENCE' ? 'Compétence' : 'Mission' }} : {{ item.text }} <span class="muted">({{ item.where }})</span> }
-                  </span></div>
-                }
-                @for (k of c.checks; track $index) {
-                  @if (k.level === 'ATTENTION') { <p class="small status pending">{{ k.where }} — {{ k.message }}</p> }
-                }
-                <p class="small"><b>Mots-clés de l'offre dans le CV :</b> {{ c.keywords.covered.length }} sur {{ c.keywords.covered.length + c.keywords.missing.length }}
-                  @if (c.keywords.missing.length) { <span class="muted">— absents : {{ c.keywords.missing.join(', ') }}</span> }</p>
-                <div class="row-actions cv-actions">
-                  <label class="field check"><input type="checkbox" [checked]="cvPhoto()" (change)="cvPhoto.set($any($event.target).checked)" /> Avec photo</label>
-                  <a [href]="cvFile('pdf', cvPhoto())">Télécharger le PDF</a>
-                  <a [href]="cvFile('docx', cvPhoto())">Télécharger le DOCX</a>
-                </div>
-                @if (c.letter; as l) {
-                  <h3>Lettre de motivation <span class="small muted">{{ l.words }} mots</span></h3>
-                  @for (k of l.checks; track $index) {
-                    <p class="small status" [class.failed]="k.level === 'BLOQUANT'" [class.pending]="k.level !== 'BLOQUANT'">{{ k.message }}</p>
-                  }
-                  <div class="letter">
-                    <p><b>Objet : {{ l.subject }}</b></p>
-                    <p>{{ l.salutation }}</p>
-                    @for (para of l.paragraphs; track $index) { <p>{{ para }}</p> }
-                    <p>{{ l.closing }}</p>
-                  </div>
-                  <div class="row-actions cv-actions">
-                    <a [href]="letterFile('pdf')">Télécharger la lettre (PDF)</a>
-                    <a [href]="letterFile('docx')">Télécharger la lettre (DOCX)</a>
-                  </div>
-                }
-                @if (cv.report; as rep) {
-                  <h3>Tests ATS : {{ rep.passed }}/{{ rep.applicable }} réussis
-                    <span class="small muted">score moyen {{ rep.score }} · meilleur cycle {{ cv.bestCycle ?? cv.cycle }} sur {{ cv.cycle + 1 }}</span></h3>
-                  <table class="grid-table">
-                    <thead><tr><th>Test</th><th>Score</th><th>Verdict</th><th>Détail</th></tr></thead>
-                    <tbody>
-                      @for (t of rep.tests; track t.id) {
-                        <tr>
-                          <td><b>{{ t.id }}</b> {{ t.name }}</td>
-                          <td>{{ t.applicable ? t.score + ' / ' + t.threshold : '—' }}</td>
-                          <td>
-                            @if (!t.applicable) { <span class="lvl lvl-INCONNU">en attente</span> }
-                            @else if (t.passed) { <span class="lvl lvl-EXACT">réussi</span> }
-                            @else { <span class="lvl lvl-ABSENT">échoué</span> }
-                          </td>
-                          <td class="small">{{ t.details }}
-                            @for (f of t.failures; track $index) {
-                              <div [class.muted]="!f.correctable">{{ f.correctable ? 'À corriger' : 'Non corrigeable' }} : {{ f.reason }}@if (f.terms.length) { ({{ f.terms.join(', ') }})}</div>
-                            }
-                          </td>
-                        </tr>
-                      }
-                    </tbody>
-                  </table>
-                  <p class="small muted">{{ rep.disclaimer }}</p>
-                  <p><a [href]="reportFile()">Télécharger le rapport ATS (PDF)</a></p>
-                }
-                @if (cvPreview(); as url) { <iframe class="cv-preview" title="Aperçu du CV" [src]="url"></iframe> }
-              }
-            }
-          </section>
-
-          @if (prep(); as p) {
-            <section class="match prep">
-              <h3>Prérequis à maîtriser avant l'entretien <span class="count">{{ p.done }}/{{ p.total }}</span></h3>
-              <p class="small muted">Calculés par le code à partir de l'offre, de ton profil et du CV{{ p.cvVersion ? ' v' + p.cvVersion : '' }}. Tout ce que le CV affirme peut être demandé en entretien : ces points passent en premier.</p>
-              <div class="progress" role="progressbar" aria-label="Préparation" [attr.aria-valuenow]="p.progress" aria-valuemin="0" aria-valuemax="100">
-                <span [style.width.%]="p.progress"></span>
-              </div>
-              <p class="small">Préparation : {{ p.progress }} %</p>
-              @for (g of prepGroups; track g.id) {
-                @if (prepItems(g.id).length) {
-                  <h4>{{ g.label }} <span class="count">{{ prepItems(g.id).length }}</span></h4>
-                  <table class="grid-table">
-                    <thead><tr><th>Révisé</th><th>Compétence</th><th>Importance</th><th>Niveau attendu</th><th>Ton niveau</th><th>À acquérir</th><th>Priorité</th><th>Ressources</th></tr></thead>
-                    <tbody>
-                      @for (item of prepItems(g.id); track item.key) {
-                        <tr [class.done]="item.done">
-                          <td><input type="checkbox" [checked]="item.done" [attr.aria-label]="'Révisé : ' + item.name" (change)="togglePrep(item, $any($event.target).checked)" /></td>
-                          <td><b>{{ item.name }}</b>@if (item.description && item.description !== item.name) { <div class="small muted">{{ item.description }}</div> }</td>
-                          <td>{{ item.importance }}</td>
-                          <td>{{ item.expectedLevel }}</td>
-                          <td>{{ item.candidateLevel }}</td>
-                          <td>{{ item.gap }}</td>
-                          <td>{{ item.priority }}</td>
-                          <td class="small">@for (r of item.resources; track r.url) { <a [href]="r.url" target="_blank" rel="noopener noreferrer">{{ r.label }}</a><br /> }</td>
-                        </tr>
-                      }
-                    </tbody>
-                  </table>
-                }
-              }
-            </section>
-          }
-
-          <h3>Mots-clés ATS <span class="count">{{ a.keywords.length }}</span></h3>
-          <p class="small muted">Poids de 1 à 10 calculé par le code : répétition, place dans l'offre, exigence obligatoire.</p>
-          <div class="chips">
-            @for (k of a.keywords; track k.term) {
-              <span class="chip" [class]="'chip ' + keywordSize(k.weight)" [title]="'poids ' + k.weight + (k.mandatory ? ', obligatoire' : '')">
-                {{ k.term }} <b>{{ k.weight }}</b>@if (k.mandatory) {<span class="req">*</span>}
-              </span>
+          <div class="tabbar" role="group" aria-label="Contenu de la fiche">
+            @for (t of tabs; track t.id) {
+              <button type="button" [class.on]="tab() === t.id" [attr.aria-pressed]="tab() === t.id" (click)="tab.set(t.id)">{{ t.label }}</button>
             }
           </div>
 
-          <h3>Exigences <span class="count">{{ a.requirements.length }}</span> <span class="small muted">dont {{ mandatoryCount() }} obligatoires</span></h3>
-          <table class="grid-table">
-            <thead><tr><th>Exigence</th><th>Type</th><th>Obligatoire</th><th>Importance</th></tr></thead>
-            <tbody>
-              @for (r of a.requirements; track r.text) {
-                <tr>
-                  <td>{{ r.text }}</td>
-                  <td>{{ categoryLabels[r.category] ?? r.category }}</td>
-                  <td>{{ r.mandatory ? 'oui' : 'non' }}</td>
-                  <td>{{ '●'.repeat(r.importance) }}</td>
-                </tr>
+          @switch (tab()) {
+            @case ('offre') {
+              @if (facts().length) { <dl class="facts">@for (f of facts(); track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl> }
+              @if (a.profileSummary) { <p>{{ a.profileSummary }}</p> }
+              @if (a.missions.length) {
+                <h3>Missions</h3>
+                <ul class="plain">@for (m of a.missions; track $index) { <li>{{ m }}</li> }</ul>
               }
-            </tbody>
-          </table>
+              @if (a.requirements.length) {
+                <h3>Ce qui est demandé</h3>
+                <ul class="plain">@for (r of a.requirements; track $index) { <li>{{ r.text }} @if (r.mandatory) { <span class="pill warn">obligatoire</span> }</li> }</ul>
+              }
+              <details class="more" style="margin-top: 20px"><summary>Texte complet de l'annonce</summary><pre class="offer-text">{{ d.text }}</pre></details>
+            }
 
-          <h3>Missions</h3>
-          <ul>@for (m of a.missions; track m) { <li>{{ m }}</li> }</ul>
+            @case ('cv') {
+              @if (!cvs().length) {
+                <p class="muted">Pas encore de CV pour cette offre. ACIP l'écrit quand tu cliques sur « Préparer le CV et la lettre », ou tout seul si l'offre correspond à tes <a routerLink="/reglages/automatique">réglages</a>.</p>
+              }
+              @if (cvs().length > 1) {
+                <label class="field" style="max-width: 340px; margin-bottom: 14px">Version
+                  <select (change)="pickCv($any($event.target).value)">
+                    @for (v of cvs(); track v.id) { <option [value]="v.id" [selected]="v.id === cvSelected()?.id">Version {{ v.version }}{{ v.lab ? ' (simulation)' : '' }} · {{ cvStatusLabel(v) }}</option> }
+                  </select>
+                </label>
+              }
+              @if (cvSelected(); as cv) {
+                @if (cv.lab) { <div class="notice warn">Simulation avec un profil fictif : ce dossier ne peut pas être envoyé.</div> }
+                @if (cv.status === 'FAILED') { <div class="notice error">{{ cv.error }}</div> }
+                @if (cv.cv; as c) {
+                  @if (cvPreview(); as url) { <iframe class="preview" title="Aperçu du CV" [src]="url"></iframe> }
+                  <div class="actions small" style="margin: 10px 0 16px">
+                    <a [href]="cvFile('pdf', cvPhoto())">Télécharger en PDF</a>
+                    <a [href]="cvFile('docx', cvPhoto())">en Word</a>
+                    <label class="field check small"><input type="checkbox" [checked]="cvPhoto()" (change)="cvPhoto.set($any($event.target).checked)" /> Avec photo</label>
+                  </div>
+                  @if (c.letter; as l) {
+                    <details class="more"><summary>Lettre de motivation</summary>
+                      <div class="letter">
+                        <p><b>{{ l.subject }}</b></p><p>{{ l.salutation }}</p>
+                        @for (p of l.paragraphs; track $index) { <p>{{ p }}</p> }
+                        <p>{{ l.closing }}</p>
+                        <p class="actions small"><a [href]="letterFile('pdf')">Télécharger en PDF</a> <a [href]="letterFile('docx')">en Word</a></p>
+                      </div>
+                    </details>
+                  }
+                  @if (c.added.length || c.checks.length) {
+                    <details class="more"><summary>À vérifier : {{ c.added.length }} élément(s) écrit(s) par ACIP</summary>
+                      <ul class="plain">
+                        @for (item of c.added; track $index) { <li>{{ item.text }} <span class="muted small">{{ item.where }}</span></li> }
+                        @for (k of c.checks; track $index) { <li>{{ k.message }} <span class="muted small">{{ k.where }}</span></li> }
+                      </ul>
+                    </details>
+                  }
+                  @if (cv.report; as rep) {
+                    <details class="more"><summary>Tests du CV : {{ rep.passed }}/{{ rep.applicable }} réussis</summary>
+                      <div class="table-wrap">
+                        <table class="grid-table">
+                          <thead><tr><th>Test</th><th>Score</th><th>Détail</th></tr></thead>
+                          <tbody>
+                            @for (t of rep.tests; track t.id) {
+                              <tr>
+                                <td>{{ t.name }}<br />
+                                  @if (!t.applicable) { <span class="pill">non applicable</span> } @else if (t.passed) { <span class="pill ok">réussi</span> } @else { <span class="pill bad">échoué</span> }</td>
+                                <td>{{ t.applicable ? t.score : '' }}</td>
+                                <td class="small">{{ t.details }} @for (f of t.failures; track $index) { <div class="muted">{{ f.reason }}@if (f.terms.length) { ({{ f.terms.join(', ') }})}</div> }</td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                      <p class="small muted">{{ rep.disclaimer }} <a [href]="reportFile()">Télécharger le rapport</a></p>
+                    </details>
+                  }
+                }
+              }
+            }
 
-          @if (a.eliminatory.length) {
-            <h3>Critères éliminatoires</h3>
-            <ul class="todo">@for (e of a.eliminatory; track e) { <li>{{ e }}</li> }</ul>
+            @case ('entretien') {
+              @if (prep(); as p) {
+                @if (p.total) {
+                  <p>{{ p.done }} point(s) révisé(s) sur {{ p.total }}. Ce que ton CV affirme passe en premier.</p>
+                  <div class="progress" role="progressbar" aria-label="Préparation" [attr.aria-valuenow]="p.progress" aria-valuemin="0" aria-valuemax="100"><span [style.width.%]="p.progress"></span></div>
+                } @else { <p class="muted">Rien à réviser pour cette offre.</p> }
+                @for (g of prepGroups; track g.id) {
+                  @if (prepItems(g.id).length) {
+                    <h3>{{ g.label }}</h3>
+                    <ul class="prep">
+                      @for (item of prepItems(g.id); track item.key) {
+                        <li [class.done]="item.done">
+                          <input type="checkbox" [checked]="item.done" [attr.aria-label]="'Révisé : ' + item.name" (change)="togglePrep(item, $any($event.target).checked)" />
+                          <div class="grow">
+                            <b>{{ item.name }}</b>
+                            <div class="small muted">Attendu : {{ item.expectedLevel }} · Toi : {{ item.candidateLevel }}</div>
+                            @if (item.resources.length) { <div class="actions small">@for (r of item.resources; track r.url) { <a [href]="r.url" target="_blank" rel="noopener noreferrer">{{ r.label }}</a> }</div> }
+                          </div>
+                        </li>
+                      }
+                    </ul>
+                  }
+                }
+              } @else { <p class="muted">La liste apparaît une fois l'offre comparée à ton profil.</p> }
+            }
+
+            @case ('profil') {
+              @if (d.match; as mt) {
+                @if (mt.error) { <div class="notice error">{{ mt.error }}</div> }
+                @if (mt.status === 'COMPUTING') { <p class="muted">Calcul en cours…</p> }
+                @if (mt.result; as r) {
+                  <dl class="facts">
+                    <div><dt>Correspondance</dt><dd>{{ percent(r.scores.fit) }}</dd></div>
+                    <div><dt>Exigences couvertes</dt><dd>{{ percent(r.scores.requirementCoverage) }}</dd></div>
+                    <div><dt>Mots-clés présents</dt><dd>{{ percent(r.scores.keywordCoverage) }}</dd></div>
+                  </dl>
+                  <p class="small muted">Ces chiffres comparent l'offre à ton profil enregistré. Le CV, lui, est écrit pour l'offre.</p>
+                  @if (r.blocking.length) { <div class="notice warn">À vérifier avant de postuler : {{ r.blocking.join(' · ') }}</div> }
+                  <details class="more" style="margin-top: 16px"><summary>Exigence par exigence</summary>
+                    <ul class="plain">@for (m of r.matrix; track $index) { <li>{{ m.requirement }} <span class="pill" [class.ok]="m.level === 'EXACT'" [class.warn]="m.level === 'PARTIEL'" [class.bad]="m.level === 'ABSENT'">{{ levelLabels[m.level] }}</span></li> }</ul>
+                  </details>
+                  @if (r.conditions.length) {
+                    <details class="more"><summary>Conditions de l'offre</summary>
+                      <ul class="plain">@for (c of r.conditions; track c.key) { <li>{{ c.label }} : {{ c.offer ?? 'non précisé' }} <span class="pill" [class.ok]="c.status === 'OK'" [class.warn]="c.status === 'A_VERIFIER'" [class.bad]="c.status === 'INCOMPATIBLE'">{{ conditionLabels[c.status] }}</span></li> }</ul>
+                    </details>
+                  }
+                }
+              }
+              <details class="more"><summary>Mots-clés de l'offre ({{ a.keywords.length }})</summary>
+                <div class="chips-row">@for (k of a.keywords; track k.term) { <span class="pill" [class.info]="k.weight >= 5">{{ k.term }}</span> }</div>
+              </details>
+            }
           }
         }
-
-        <button type="button" class="link" (click)="showText.set(!showText())">
-          {{ showText() ? "Masquer le texte de l'offre" : "Voir le texte de l'offre" }}
-        </button>
-        @if (showText()) { <pre class="offer-text">{{ d.text }}</pre> }
-      </section>
+      </article>
     } @else {
-      <section class="card"><p class="muted">Choisis une offre ou importe-en une.</p></section>
+      <div class="card empty">{{ filtered().length ? 'Choisis une offre dans la liste.' : 'Le détail de l’offre s’affichera ici.' }}</div>
     }
-  </main>
+  </section>
 </div>

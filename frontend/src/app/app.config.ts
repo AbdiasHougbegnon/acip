@@ -5,6 +5,7 @@ import localeFr from '@angular/common/locales/fr'
 import { provideRouter, withComponentInputBinding } from '@angular/router'
 
 import { routes } from './app.routes'
+import { connectionInterceptor } from './core/connection'
 import { clientHeaderInterceptor } from './core/profile-api'
 
 registerLocaleData(localeFr)
@@ -13,7 +14,7 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes, withComponentInputBinding()),
-    provideHttpClient(withInterceptors([clientHeaderInterceptor])),
+    provideHttpClient(withInterceptors([clientHeaderInterceptor, connectionInterceptor])),
     { provide: LOCALE_ID, useValue: 'fr' },
   ],
 }

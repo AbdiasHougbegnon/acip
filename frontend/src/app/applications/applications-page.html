@@ -1,0 +1,138 @@
+<div class="page-head"><h1>Candidatures</h1></div>
+@if (message(); as m) {
+  <div class="notice toast" [class.error]="m.kind === 'error'" role="status"><span class="grow">{{ m.text }}</span><button type="button" class="link" (click)="message.set(null)">Fermer</button></div>
+}
+<div class="tabbar" role="group" aria-label="Étape">
+  @for (v of views; track v.id) {
+    <button type="button" [class.on]="view().id === v.id" [attr.aria-pressed]="view().id === v.id" (click)="setFilter({ statut: v.id })">{{ v.label }} <span class="small">{{ countIn(v.id) }}</span></button>
+  }
+</div>
+
+<div class="split" [class.has-selection]="chosen()">
+  <section class="stack">
+    <app-contract-filter [value]="contrat()" [contracts]="inViewContracts()" (valueChange)="setFilter({ contrat: $event || null })" />
+    <div class="card split-list">
+      <ul class="rows">
+        @for (a of filtered(); track a.id) {
+          <li>
+            <button type="button" class="row" [class.on]="a.id === selected()?.id" [attr.aria-current]="a.id === selected()?.id ? 'true' : null" (click)="select(a.id)">
+              <span class="row-title">{{ a.offerTitle ?? 'Offre sans titre' }}</span>
+              <span class="row-sub">{{ a.offerCompany ?? 'Entreprise non précisée' }}@if (a.offerLocation) { · {{ a.offerLocation }}}</span>
+              <span class="row-meta">
+                <span class="pill">{{ contractLabels[a.contract] }}</span>
+                @if (a.status !== 'PENDING_APPROVAL') { <span class="pill info">{{ labels[a.status] }}</span> }
+                @if (a.status === 'PENDING_APPROVAL' && a.approvalDeadline) { <span class="pill warn">{{ remaining(a) }}</span> }
+                @if (a.atsApplicable) { <span>CV {{ a.atsPassed }}/{{ a.atsApplicable }}</span> }
+              </span>
+            </button>
+          </li>
+        } @empty {
+          <li class="empty">{{ !loaded() ? 'Chargement…' : contrat() ? 'Aucun dossier pour ce contrat.' : view().id === 'A_VALIDER' ? "Rien à valider pour l'instant." : 'Rien ici.' }}</li>
+        }
+      </ul>
+    </div>
+  </section>
+
+  <section class="split-detail" aria-live="off">
+    @if (selected(); as a) {
+      <button type="button" class="link back" (click)="select(null)">← Retour à la liste</button>
+      <article class="card">
+        <header class="detail-head">
+          <h2>{{ a.offerTitle ?? 'Offre sans titre' }}</h2>
+          <p class="muted">{{ a.offerCompany ?? 'Entreprise non précisée' }}@if (a.offerLocation) { · {{ a.offerLocation }}} · {{ contractLabels[a.contract] }}</p>
+          <div class="actions small">
+            <a routerLink="/offres" [queryParams]="{ offre: a.offerId }">Voir l'offre</a>
+            @if (a.offerUrl) { <a [href]="a.offerUrl" target="_blank" rel="noopener noreferrer">Annonce d'origine</a> }
+          </div>
+        </header>
+
+        @if (a.status === 'APPROVED') {
+          @switch (a.submissionState) {
+            @case ('QUEUED') { <div class="notice">Envoi en cours dans Chrome.</div> }
+            @case ('NEEDS_USER') { <div class="notice warn">À finir par toi : {{ a.submissionReport?.reason }}</div> }
+            @case ('FAILED') { <div class="notice error">Envoi automatique impossible : {{ a.submissionReport?.reason }}</div> }
+          }
+        }
+        @if (a.submittedAt) { <div class="notice">Envoyée le {{ a.submittedAt | date: 'd MMMM à HH:mm' }}@if (a.submissionProof) { : {{ a.submissionProof }}}</div> }
+
+        <div class="tabbar" role="group" aria-label="Contenu du dossier">
+          <button type="button" [class.on]="tab() === 'cv'" [attr.aria-pressed]="tab() === 'cv'" (click)="tab.set('cv')">CV</button>
+          <button type="button" [class.on]="tab() === 'lettre'" [attr.aria-pressed]="tab() === 'lettre'" (click)="tab.set('lettre')">Lettre</button>
+          <button type="button" [class.on]="tab() === 'ajouts'" [attr.aria-pressed]="tab() === 'ajouts'" (click)="tab.set('ajouts')">À vérifier <span class="small">{{ version()?.cv?.added?.length ?? '' }}</span></button>
+          <button type="button" [class.on]="tab() === 'suivi'" [attr.aria-pressed]="tab() === 'suivi'" (click)="tab.set('suivi')">Historique</button>
+        </div>
+
+        @switch (tab()) {
+          @case ('cv') {
+            @if (pdf(); as url) { <iframe class="preview" title="Aperçu du CV" [src]="url"></iframe> }
+            <p class="actions small">
+              <a [href]="offersApi.cvFile(a.cvVersionId, 'pdf', true)">Télécharger en PDF</a>
+              <a [href]="offersApi.cvFile(a.cvVersionId, 'docx', true)">en Word</a>
+              @if (a.atsApplicable) { <a [href]="offersApi.reportFile(a.cvVersionId)">Rapport des tests ({{ a.atsPassed }}/{{ a.atsApplicable }})</a> }
+            </p>
+          }
+          @case ('lettre') {
+            @if (version()?.cv?.letter; as l) {
+              <div class="letter">
+                <p><b>{{ l.subject }}</b></p>
+                <p>{{ l.salutation }}</p>
+                @for (p of l.paragraphs; track $index) { <p>{{ p }}</p> }
+                <p>{{ l.closing }}</p>
+              </div>
+              <p class="actions small"><a [href]="offersApi.letterFile(a.cvVersionId, 'pdf')">Télécharger en PDF</a> <a [href]="offersApi.letterFile(a.cvVersionId, 'docx')">en Word</a></p>
+            } @else { <p class="muted">Lettre indisponible.</p> }
+          }
+          @case ('ajouts') {
+            @if (version()?.cv; as c) {
+              @if (c.added.length) {
+                <p>ACIP a écrit ces éléments pour coller à l'offre. En validant, tu confirmes que tu peux les défendre en entretien.</p>
+                <ul class="plain">@for (item of c.added; track $index) { <li>{{ item.text }} <span class="muted small">{{ item.where }}</span></li> }</ul>
+              } @else { <p class="muted">ACIP n'a rien ajouté à ton profil dans ce CV.</p> }
+              @if (c.checks.length) {
+                <h3>Points signalés</h3>
+                <ul class="plain">@for (k of c.checks; track $index) { <li>{{ k.message }} <span class="muted small">{{ k.where }}</span></li> }</ul>
+              }
+            } @else { <p class="muted">Chargement…</p> }
+          }
+          @case ('suivi') {
+            <ul class="plain">@for (e of events(); track e.id) { <li>{{ eventLabel(e.type) }} <span class="muted small">{{ e.createdAt | date: 'd MMM, HH:mm' }}@if (e.data['note']) { : {{ e.data['note'] }}}</span></li> }</ul>
+          }
+        }
+
+        @if (canDecide(a)) {
+          <div class="actionbar actions">
+            <button type="button" class="primary" [disabled]="busy()" (click)="validate(a)">Valider</button>
+            <span class="small muted grow">Chrome s'ouvre et envoie ta candidature.</span>
+            <details class="menu up">
+              <summary>Autre décision</summary>
+              <div>
+                <button type="button" [disabled]="busy()" (click)="act(a, 'correction')">Demander une nouvelle version</button>
+                @if (a.status === 'PENDING_APPROVAL') { <button type="button" [disabled]="busy()" (click)="act(a, 'hold')">Mettre de côté</button> }
+                <button type="button" class="danger" [disabled]="busy()" (click)="act(a, 'reject')">Refuser cette candidature</button>
+              </div>
+            </details>
+          </div>
+        }
+        @if (a.status === 'APPROVED') {
+          <div class="actionbar stack">
+            <label class="field">Preuve d'envoi, si tu l'as envoyée toi-même<input type="text" placeholder="Accusé de réception, numéro…" [value]="proof()" (input)="proof.set($any($event.target).value)" /></label>
+            <div class="actions">
+              @if (a.submissionState !== 'QUEUED' && a.offerUrl) { <button type="button" class="primary" [disabled]="busy()" (click)="submitInChrome(a)">Relancer l'envoi dans Chrome</button> }
+              <button type="button" [disabled]="busy()" (click)="submitted(a)">J'ai envoyé la candidature</button>
+              <button type="button" class="link danger" [disabled]="busy()" (click)="act(a, 'reject')">Annuler</button>
+            </div>
+          </div>
+        }
+        @if (a.status === 'SUBMITTED' || a.status === 'REPLIED' || a.status === 'INTERVIEW') {
+          <div class="actionbar actions">
+            <button type="button" [disabled]="busy()" (click)="respond(a, 'REPLIED')">J'ai reçu une réponse</button>
+            <button type="button" [disabled]="busy()" (click)="respond(a, 'INTERVIEW')">J'ai un entretien</button>
+            <button type="button" class="link" [disabled]="busy()" (click)="respond(a, 'CLOSED')">Clore</button>
+          </div>
+        }
+      </article>
+    } @else {
+      <div class="card empty">{{ filtered().length ? 'Choisis un dossier dans la liste.' : 'Les dossiers prêts apparaîtront ici.' }}</div>
+    }
+  </section>
+</div>
